@@ -524,12 +524,16 @@ test('AR provider filters and past-experience visibility round-trip through v2',
       'ar-experiences': {
         providers: 'oscp:city_lab,meshmap,geoverse',
         includePast: true,
+        includeUpcoming: false,
+        nearbyOnly: true,
       },
     },
   });
   assert.deepEqual(state.options['ar-experiences'], {
     providers: 'geoverse,meshmap,oscp:city_lab',
     includePast: true,
+    includeUpcoming: false,
+    nearbyOnly: true,
   });
   const encoded = encode(state);
   assert.match(encoded, /l=0/);
@@ -552,6 +556,8 @@ test('AR provider filters and past-experience visibility round-trip through v2',
   assert.deepEqual(unsafe.options['ar-experiences'], {
     providers: 'all',
     includePast: false,
+    includeUpcoming: true,
+    nearbyOnly: false,
   });
 });
 

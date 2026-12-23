@@ -6,7 +6,23 @@ The Data Layers panel exposes an `ar-experiences` layer backed by
 `src/data/arExperiences.js` and the same-origin `/api/ar-content` aggregator.
 Geoverse, MeshMap, ARpoise, and each configured Open AR Cloud OSCP operator
 retain separate provider IDs, chips, attribution, status, and launch links.
-The Past chip controls expired records without combining providers.
+The Past, Upcoming and Within 1 km chips filter records without combining
+providers.
+
+A click on a dot or map card selects that place and opens the detail card
+(`src/ui/arExperienceCard.js`). The layer owns the selection and its wording
+(`src/data/arExperienceView.js`); only the card's button opens a provider link.
+The row explains an empty view, active filters, a missing provider, a failed
+search and a rate limit with its countdown. This server's own 429 pauses every
+search; a provider's 429 pauses only that provider. Distances run from the
+center of the search, never from the viewer's location. A place without a
+supplied height is drawn on the ground, and its details say so.
+
+`GEOVERSE_SAMPLE_DATA=1` adds a separate `geoverse-sample` provider with made-up
+places. Its records carry `provenance: 'sample'`, draw as hollow rings, read
+SAMPLE DATA on the map, row and card, and cannot be opened. See
+[AR-EXPERIENCES.md](AR-EXPERIENCES.md) for the Geoverse payload and a demo
+script.
 
 Queries use the current map center and a camera-derived radius rather than
 device location. The server owns provider origins and credentials, bounds

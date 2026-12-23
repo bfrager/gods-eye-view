@@ -3,6 +3,7 @@ import { initAnnotations } from '../annotations/index.js';
 import { initDrawTool } from '../annotations/drawTool.js';
 import { initImageryBoxTool } from '../ui/imageryBoxTool.js';
 import { createRecentImageryPanel } from '../ui/recentImagery.js';
+import { createArExperienceCard } from '../ui/arExperienceCard.js';
 import { initGevVoiceCommands } from '../voice/gevRealtime.js';
 import { installScopeMask, destroyScopeMask } from '../scopeMask.js';
 import {
@@ -91,6 +92,12 @@ export function createApplicationTools({
       data.presentation.attachRecentImagery(null);
       imageryBoxTool?.destroy();
     });
+  }
+  // Details for the AR experience picked on the map or from its action list.
+  const arExperiences = dataManager.layers.get('ar-experiences')?.module;
+  if (arExperiences) {
+    const arExperienceCard = createArExperienceCard({ layer: arExperiences });
+    defer(() => arExperienceCard?.destroy());
   }
   if (startChrome)
     defer(startChrome({ loadingScreen, styleManager, dataManager, signal }));

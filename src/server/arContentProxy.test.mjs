@@ -733,3 +733,135 @@ test('AR proxy preserves a long selection containing all supported OSCP operator
     24,
   );
 });
+
+test('sample data is off by default, separate from Geoverse, and never fetched', async () => {
+  const ids = (env) => buildArProviderCatalog(env).map(({ id }) => id);
+  assert.ok(!ids({}).includes('geoverse-sample'));
+  assert.ok(!ids({ GEOVERSE_SAMPLE_DATA: '0' }).includes('geoverse-sample'));
+  const now = Date.parse('2027-01-10T12:00:00.000Z');
+  const handler = arProxyHandler(
+    createArContentProxyPlugin({
+      env: { GEOVERSE_SAMPLE_DATA: '1' },
+      now: () => now,
+      fetchImpl: async () =>
+        assert.fail('sample data must not use the network'),
+    }),
+  );
+  const query = {
+    lat: '37.7949',
+    lon: '-122.4000',
+    radiusM: '9000',
+    providers: 'all',
+  };
+  const { payload } = await invokeArProxy(handler, {
+    ...query,
+    includePast: '1',
+  });
+  const provider = payload.providers.find(({ id }) => id === 'geoverse-sample');
+  assert.equal(provider.sample, true);
+  assert.equal(provider.status, 'ok');
+  assert.equal(provider.effectiveRadiusM, 5000);
+  assert.equal(
+    payload.providers.find(({ id }) => id === 'geoverse').status,
+    'unconfigured',
+  );
+  assert.ok(payload.experiences.length >= 5);
+  for (const experience of payload.experiences) {
+    assert.equal(experience.provenance, 'sample');
+    assert.match(experience.title, /^Sample: /);
+    assert.equal(experience.launchUrl, null);
+    assert.ok(experience.distanceM <= 5000);
+  }
+  const ends = payload.experiences.map(
+    ({ endsAt }) => endsAt && Date.parse(endsAt),
+  );
+  assert.ok(
+    ends.some((end) => end && end < now),
+    'one has ended',
+  );
+  const current = await invokeArProxy(handler, query);
+  assert.equal(
+    current.payload.experiences.length,
+    payload.experiences.length - ends.filter((end) => end && end < now).length,
+  );
+  const elsewhere = await invokeArProxy(handler, {
+    ...query,
+    lat: '48.1',
+    lon: '11.5',
+  });
+  assert.deepEqual(elsewhere.payload.experiences, []);
+});
+
+test('a provider 429 pauses that provider for its Retry-After and keeps recent results', async () => {
+  let now = 1_000_000;
+  let limited = false;
+  let calls = 0;
+  const handler = arProxyHandler(
+    createArContentProxyPlugin({
+      env: {
+        GEOVERSE_API_URL: 'https://api.geoverse.example',
+        GEOVERSE_WEB_URL: 'https://geoverse.example',
+      },
+      now: () => now,
+      fetchImpl: async () => {
+        calls += 1;
+        return limited
+          ? new Response('slow down', {
+              status: 429,
+              headers: { 'Retry-After': '40' },
+            })
+          : Response.json({
+              experiences: [
+                { id: 'one', name: 'One', lat: 48.158, lng: 11.58 },
+              ],
+            });
+      },
+    }),
+  );
+  const at = (lat) =>
+    invokeArProxy(handler, { lat, lon: '11.58', radiusM: '1500' });
+  const geoverse = ({ payload }) =>
+    payload.providers.find(({ id }) => id === 'geoverse');
+  assert.equal(geoverse(await at('48.158')).status, 'ok');
+
+  limited = true;
+  now += 61_000;
+  const kept = await at('48.158');
+  assert.equal(geoverse(kept).status, 'stale');
+  assert.equal(geoverse(kept).retryInSec, 40);
+  assert.equal(kept.payload.experiences.length, 1);
+  assert.equal(calls, 2);
+
+  now += 10_000;
+  const paused = geoverse(await at('48.2'));
+  assert.equal(paused.status, 'rate-limited');
+  assert.equal(paused.retryInSec, 30);
+  assert.match(paused.error, /slow down/);
+  assert.equal(calls, 2, 'the pause is honored without asking again');
+
+  limited = false;
+  now += 30_000;
+  assert.equal(geoverse(await at('48.2')).status, 'ok');
+  assert.equal(calls, 3);
+});
+
+test('an account id is never shown as a creator name', () => {
+  const provider = {
+    id: 'geoverse',
+    label: 'Geoverse',
+    protocol: 'geoverse',
+    _webUrl: 'https://geoverse.example',
+  };
+  const entry = {
+    id: 'one',
+    name: 'One',
+    lat: 48.158,
+    lng: 11.58,
+    creatorId: '3b241101-e2bb-4255-8caf-4136c566a901',
+  };
+  const read = (record) =>
+    normalizeGeoverseExperiences({ experiences: [record] }, provider, QUERY)[0];
+  assert.equal(read(entry).creator, null);
+  assert.equal(read({ ...entry, creatorName: 'Ada' }).creator, 'Ada');
+  assert.equal(read(entry).provenance, 'live');
+});
