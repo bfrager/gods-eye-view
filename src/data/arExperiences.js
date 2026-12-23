@@ -17,6 +17,17 @@ import {
   DEFAULT_AR_PROVIDER_SELECTION,
   normalizeArProviderSelection,
 } from './arProviderContract.js';
+import {
+  AR_MAX_SEARCH_HEIGHT_M,
+  arExperienceTiming,
+  arHiddenReason,
+  describeArEmptyResult,
+  describeArExperience,
+  describeArResultNote,
+  formatArDistance,
+  isSampleArRecord,
+  normalizeArProvenance,
+} from './arExperienceView.js';
 
 export {
   DEFAULT_AR_PROVIDER_SELECTION,
@@ -28,6 +39,11 @@ export const AR_OVERLAY_SOURCE_ID = 'ar-experiences';
 export const AR_OVERLAY_COHORT_LIMIT = 80;
 export const AR_OVERLAY_COLLISION_CAPACITY = 56;
 export const DEFAULT_AR_INCLUDE_PAST = false;
+export const DEFAULT_AR_INCLUDE_UPCOMING = true;
+export const DEFAULT_AR_NEARBY_ONLY = false;
+/** Camera stops closer together than this share one search. */
+export const AR_MOVE_SETTLE_MS = 350;
+const MAX_AUTO_RETRY_SEC = 15 * 60;
 const MAX_STALE_EXPERIENCE_AGE_MS = 15 * 60_000;
 const DEFAULT_OVERLAY_HOST = Object.freeze({
   clearSource: clearOverlaySource,
@@ -78,12 +94,6 @@ function normalizedIso(value) {
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
-function isExpiredExperience(experience, nowMs) {
-  if (!experience?.endsAt) return false;
-  const endsAt = Date.parse(experience.endsAt);
-  return Number.isFinite(endsAt) && endsAt < nowMs;
-}
-
 function colorFromCss(value) {
   try {
     return Cesium.Color.fromCssColorString(value) || Cesium.Color.CYAN;
@@ -111,6 +121,10 @@ function normalizeProvider(provider) {
     website: safeLaunchUrl(provider?.website),
     status: cleanText(provider?.status, 24)?.toLowerCase() || null,
     error: cleanText(provider?.error, 180),
+    sample: provider?.sample === true,
+    retryInSec: finiteNumber(provider?.retryInSec),
+    effectiveRadiusM: finiteNumber(provider?.effectiveRadiusM),
+    coverageLimited: provider?.coverageLimited === true,
   };
 }
 
@@ -141,12 +155,18 @@ export function toggleArProviderSelection(selection, providerId, providers) {
   return canonicalSelection(selected, providers);
 }
 
-export function createArProviderChips(providers, selection, includePast) {
+export function createArProviderChips(
+  providers,
+  selection,
+  includePast,
+  { includeUpcoming, nearbyOnly, canClear = false } = {},
+) {
   const selected = new Set(resolveSelectedArProviderIds(selection, providers));
   const chips = providers.map((provider) => {
     const available = providerAvailable(provider);
     const error =
       provider.status === 'error' ||
+      provider.status === 'rate-limited' ||
       provider.status === 'unconfigured' ||
       !available;
     return {
@@ -181,6 +201,45 @@ export function createArProviderChips(providers, selection, includePast) {
       : 'Include expired AR experiences',
     params: { includePast: includePast !== true },
   });
+  if (typeof includeUpcoming === 'boolean')
+    chips.push({
+      id: 'include-upcoming',
+      label: 'Upcoming',
+      active: includeUpcoming,
+      disabled: false,
+      state: includeUpcoming ? 'active' : 'idle',
+      title: includeUpcoming
+        ? 'Hide AR experiences that have not opened yet'
+        : 'Show AR experiences that have not opened yet',
+      params: { includeUpcoming: !includeUpcoming },
+    });
+  if (typeof nearbyOnly === 'boolean')
+    chips.push({
+      id: 'nearby-only',
+      label: 'Within 1 km',
+      active: nearbyOnly,
+      disabled: false,
+      state: nearbyOnly ? 'active' : 'idle',
+      title: nearbyOnly
+        ? 'Show AR experiences at any distance'
+        : 'Show only AR experiences within 1 km of the search center',
+      params: { nearbyOnly: !nearbyOnly },
+    });
+  if (canClear)
+    chips.push({
+      id: 'clear-filters',
+      label: 'Clear filters',
+      active: false,
+      disabled: false,
+      state: 'idle',
+      title: 'Show every AR experience found here',
+      params: {
+        providers: DEFAULT_AR_PROVIDER_SELECTION,
+        includePast: true,
+        includeUpcoming: true,
+        nearbyOnly: false,
+      },
+    });
   return chips;
 }
 
@@ -208,6 +267,7 @@ export function normalizeArExperience(candidate) {
     providerId,
     providerLabel: cleanText(candidate?.providerLabel, 80) || providerId,
     protocol: cleanText(candidate?.protocol, 40)?.toLowerCase() || providerId,
+    provenance: normalizeArProvenance(candidate?.provenance),
     title: cleanText(candidate?.title, 120) || 'Untitled AR experience',
     description: cleanText(candidate?.description, 500),
     creator: cleanText(candidate?.creator, 120),
@@ -232,30 +292,37 @@ function compactUpper(value, maxLength = 30) {
   return text ? text.toUpperCase() : null;
 }
 
+// Distances run from the search center, never from the viewer's own location.
 function distanceLabel(distanceM) {
-  if (!Number.isFinite(distanceM) || distanceM < 0) return null;
-  if (distanceM >= 1000) {
-    const kilometers = distanceM / 1000;
-    return `${kilometers >= 10 ? Math.round(kilometers) : kilometers.toFixed(1)} KM AWAY`;
-  }
-  return `${Math.max(1, Math.round(distanceM))} M AWAY`;
+  const distance = formatArDistance(distanceM);
+  return distance ? `${distance.toUpperCase()} FROM CENTER` : null;
 }
+
+const TIMING_LABELS = Object.freeze({
+  ended: 'ENDED',
+  upcoming: 'NOT OPEN YET',
+  now: 'ON NOW',
+});
 
 export function createArOverlayEntry(
   experience,
   position,
-  { accent = '#4aa8ff', launch = launchArExperience } = {},
+  { accent = '#4aa8ff', select = () => false, now = Date.now() } = {},
 ) {
   if (!experience || !position) return null;
   const provider = compactUpper(experience.providerLabel, 24);
   const contentType = compactUpper(experience.contentType, 24);
   const proximity = distanceLabel(experience.distanceM);
   const creator = compactUpper(experience.creator, 28);
+  const sample = isSampleArRecord(experience);
+  const timing = TIMING_LABELS[arExperienceTiming(experience, now)];
   const details = [
-    [provider, contentType].filter(Boolean).join(' · '),
+    sample
+      ? 'SAMPLE DATA · NOT LIVE'
+      : [provider, contentType].filter(Boolean).join(' · '),
     [proximity, creator].filter(Boolean).join(' · '),
+    timing,
   ].filter(Boolean);
-  const launchable = Boolean(experience.launchUrl || experience.sourceUrl);
   return {
     id: `${experience.providerId}:${experience.id}`,
     position,
@@ -266,11 +333,9 @@ export function createArOverlayEntry(
     priority: Math.max(0, 1_000_000 - Math.round(experience.distanceM || 0)),
     collisionGroup: 'ambient-card',
     paintLane: 'ambient-card',
-    interactive: launchable,
-    accessibilityLabel: launchable
-      ? `Open ${experience.title} from ${experience.providerLabel}`
-      : '',
-    activate: launchable ? () => launch(experience) !== false : null,
+    interactive: true,
+    accessibilityLabel: `Show details for ${experience.title} from ${experience.providerLabel}${sample ? ', sample data' : ''}`,
+    activate: () => select(experience) !== false,
     anchorRadiusPx: 8,
     minAnchorGapPx: 5,
     verticalOnly: true,
@@ -334,17 +399,39 @@ function defaultQueryResolver(viewer) {
     radiusM: Math.round(
       Math.max(1_500, Math.min(100_000, height * 0.5 || 5_000)),
     ),
+    tooHigh: height > AR_MAX_SEARCH_HEIGHT_M,
   };
+}
+
+/**
+ * Whether a new camera stop is still well inside the last search. `reachM` is
+ * how far the providers looked, which can be far less than the view's radius.
+ */
+export function isSameArSearch(previous, next, reachM = previous?.radiusM) {
+  if (!previous || !next) return false;
+  if (Math.abs(next.radiusM - previous.radiusM) > previous.radiusM * 0.2)
+    return false;
+  const metersPerDegree = 111_320;
+  const north = (next.lat - previous.lat) * metersPerDegree;
+  let lonDelta = Math.abs(next.lon - previous.lon);
+  if (lonDelta > 180) lonDelta = 360 - lonDelta;
+  const east =
+    lonDelta * metersPerDegree * Math.cos((previous.lat * Math.PI) / 180);
+  return Math.hypot(north, east) <= Math.min(previous.radiusM, reachM) * 0.1;
 }
 
 async function defaultFetchJson(url, { signal } = {}) {
   const response = await fetch(url, { signal, cache: 'no-store' });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new Error(
-      payload?.error || `AR content request returned HTTP ${response.status}`,
-    );
-  return payload;
+  if (response.ok) return payload;
+  const error = new Error(
+    payload?.error || `AR content request returned HTTP ${response.status}`,
+  );
+  error.status = response.status;
+  error.retryInSec =
+    finiteNumber(payload?.retryInSec) ??
+    finiteNumber(response.headers?.get?.('retry-after'));
+  throw error;
 }
 
 function escapeHtml(value) {
@@ -377,6 +464,8 @@ export function createArExperiencesLayer({
     new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas),
   launch = launchArExperience,
   now = Date.now,
+  setTimer = (callback, delay) => setTimeout(callback, delay),
+  clearTimer = (timer) => clearTimeout(timer),
 } = {}) {
   let viewer = null;
   let dataSource = null;
@@ -385,6 +474,8 @@ export function createArExperiencesLayer({
   let experiences = [];
   let providerSelection = DEFAULT_AR_PROVIDER_SELECTION;
   let includePast = DEFAULT_AR_INCLUDE_PAST;
+  let includeUpcoming = DEFAULT_AR_INCLUDE_UPCOMING;
+  let nearbyOnly = DEFAULT_AR_NEARBY_ONLY;
   let lastUpdate = null;
   let loading = false;
   let error = null;
@@ -398,6 +489,22 @@ export function createArExperiencesLayer({
   let requestGeneration = 0;
   let rowControlsListener = null;
   let renderFingerprint = '';
+  let lastQuery = null;
+  let tooHigh = false;
+  let hidden = {};
+  let shownByProvider = new Map();
+  let sampleCount = 0;
+  // `retryAt` is shown to the user. `blockedUntil` also holds back every search,
+  // which only this server's own limit does; one slow provider never stops the
+  // others.
+  let retryAt = 0;
+  let blockedUntil = 0;
+  let retryTimer = null;
+  let moveTimer = null;
+  let selected = null;
+  let selectionListener = null;
+  let requestFailed = false;
+  let managedRefresh = null;
   const experienceByEntityId = new Map();
   const experienceByOverlayId = new Map();
 
@@ -405,8 +512,134 @@ export function createArExperiencesLayer({
     return new Set(resolveSelectedArProviderIds(providerSelection, providers));
   }
 
+  function clearRetry() {
+    if (retryTimer !== null) clearTimer(retryTimer);
+    retryTimer = null;
+    retryAt = 0;
+    blockedUntil = 0;
+  }
+
+  function retryInSec() {
+    return retryAt > 0
+      ? Math.max(0, Math.ceil((retryAt - now()) / 1000))
+      : null;
+  }
+
+  /**
+   * Searches this layer starts by itself go through the layer manager when it
+   * is attached. The manager keeps its own record of the last failure, so a
+   * private retry that worked would leave the old error on the row.
+   */
+  function search() {
+    if (!managedRefresh) return void update(viewer);
+    requestController?.abort();
+    void Promise.resolve(managedRefresh()).catch(() => {});
+  }
+
+  function selectedReachM() {
+    const ids = selectedIds();
+    return Math.min(
+      ...providers
+        .filter(({ id }) => ids.has(id))
+        .map(({ effectiveRadiusM }) => effectiveRadiusM ?? Infinity),
+    );
+  }
+
+  /** Count down once a second so the row stays true, then search again. */
+  function scheduleRetry(seconds, { block = false } = {}) {
+    clearRetry();
+    if (!enabled || !(seconds > 0)) return;
+    retryAt = now() + Math.min(MAX_AUTO_RETRY_SEC, seconds) * 1000;
+    if (block) blockedUntil = retryAt;
+    const tick = () => {
+      retryTimer = null;
+      if (!enabled) return;
+      if (retryAt - now() <= 0) {
+        clearRetry();
+        search();
+        return;
+      }
+      rowControlsListener?.();
+      retryTimer = setTimer(tick, Math.min(1000, retryAt - now()));
+    };
+    retryTimer = setTimer(tick, Math.min(1000, retryAt - now()));
+  }
+
+  function clearMoveTimer() {
+    if (moveTimer !== null) clearTimer(moveTimer);
+    moveTimer = null;
+  }
+
+  /** A camera stop searches again only when it left the last search behind. */
+  function onCameraStop() {
+    if (!enabled) return;
+    clearMoveTimer();
+    moveTimer = setTimer(() => {
+      moveTimer = null;
+      if (!enabled) return;
+      const query = queryResolver(viewer);
+      if (
+        query &&
+        !query.tooHigh &&
+        !tooHigh &&
+        !error &&
+        isSameArSearch(lastQuery, query, selectedReachM())
+      )
+        return;
+      search();
+    }, AR_MOVE_SETTLE_MS);
+  }
+
+  function notifySelection() {
+    selectionListener?.(layer.getSelection());
+  }
+
+  function styleSelection() {
+    for (const [entityId, experience] of experienceByEntityId) {
+      const entity = dataSource?.entities.getById(entityId);
+      if (!entity?.point) continue;
+      const active = selected === experience;
+      entity.point.pixelSize = active ? 17 : 10;
+      entity.point.outlineWidth = active ? 3 : isSample(experience) ? 2 : 1;
+    }
+  }
+
+  function select(experience) {
+    if (!enabled || !experience) return false;
+    selected = experience;
+    styleSelection();
+    governorRequestRender('ar-experiences-select');
+    notifySelection();
+    return true;
+  }
+
+  function clearSelection() {
+    if (!selected) return false;
+    selected = null;
+    styleSelection();
+    governorRequestRender('ar-experiences-select');
+    notifySelection();
+    return true;
+  }
+
+  function providerOf(experience) {
+    return providers.find(({ id }) => id === experience?.providerId) || null;
+  }
+
+  function isSample(experience) {
+    return (
+      isSampleArRecord(experience) || isSampleArRecord(providerOf(experience))
+    );
+  }
+
+  function hiddenTotal() {
+    return Object.values(hidden).reduce((sum, count) => sum + count, 0);
+  }
+
   function visualFingerprint(nextProviders, nextExperiences) {
+    const at = now();
     return JSON.stringify({
+      timing: nextExperiences.map((entry) => arExperienceTiming(entry, at)),
       providers: nextProviders.map(
         ({ id, label, color, configured, enabled }) => ({
           id,
@@ -425,14 +658,35 @@ export function createArExperiencesLayer({
     dataSource.entities.removeAll();
     experienceByEntityId.clear();
     experienceByOverlayId.clear();
-    const selected = selectedIds();
+    const filters = {
+      selectedIds: selectedIds(),
+      includePast,
+      includeUpcoming,
+      nearbyOnly,
+      nowMs: now(),
+    };
     const entries = [];
-    const renderedAt = now();
+    const selectedKey = selected && `${selected.providerId}:${selected.id}`;
+    let nextSelected = null;
+    hidden = {};
+    shownByProvider = new Map();
+    sampleCount = 0;
     for (const experience of experiences) {
-      if (!selected.has(experience.providerId)) continue;
-      if (!includePast && isExpiredExperience(experience, renderedAt)) continue;
-      const provider = providers.find(({ id }) => id === experience.providerId);
+      const reason = arHiddenReason(experience, filters);
+      if (reason) {
+        hidden[reason] = (hidden[reason] || 0) + 1;
+        continue;
+      }
+      const provider = providerOf(experience);
       if (!provider) continue;
+      const sample = isSample(experience);
+      if (sample) sampleCount += 1;
+      shownByProvider.set(
+        provider.id,
+        (shownByProvider.get(provider.id) || 0) + 1,
+      );
+      if (`${experience.providerId}:${experience.id}` === selectedKey)
+        nextSelected = experience;
       const position = Cesium.Cartesian3.fromDegrees(
         experience.lon,
         experience.lat,
@@ -445,9 +699,12 @@ export function createArExperiencesLayer({
         position,
         point: {
           pixelSize: 10,
-          color: color.withAlpha(0.92),
-          outlineColor: Cesium.Color.WHITE.withAlpha(0.78),
-          outlineWidth: 1,
+          // Sample places are hollow rings, so they never read as live dots.
+          color: color.withAlpha(sample ? 0.12 : 0.92),
+          outlineColor: sample
+            ? color.withAlpha(0.95)
+            : Cesium.Color.WHITE.withAlpha(0.78),
+          outlineWidth: sample ? 2 : 1,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
           heightReference:
             experience.altitudeM === null
@@ -464,7 +721,8 @@ export function createArExperiencesLayer({
       experienceByEntityId.set(entityId, experience);
       const entry = createArOverlayEntry(experience, position, {
         accent: provider.color,
-        launch,
+        select,
+        now: filters.nowMs,
       });
       if (entry) {
         entries.push(entry);
@@ -477,6 +735,11 @@ export function createArExperiencesLayer({
         collisionCapacity: AR_OVERLAY_COLLISION_CAPACITY,
         moving: false,
       });
+    }
+    if (selected) {
+      selected = nextSelected;
+      styleSelection();
+      notifySelection();
     }
     governorRequestRender('ar-experiences-render');
   }
@@ -500,7 +763,8 @@ export function createArExperiencesLayer({
         );
         experience = hit ? experienceByOverlayId.get(hit.entryId) : null;
       }
-      if (experience) launch(experience);
+      if (experience) select(experience);
+      else if (!pickedId) clearSelection();
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
   }
 
@@ -524,6 +788,13 @@ export function createArExperiencesLayer({
     requestController?.abort();
     requestController = null;
     const generation = ++requestGeneration;
+    // This server asked for a pause. Filters still apply to what is loaded, and
+    // the scheduled retry reads the newest view and filters.
+    if (blockedUntil > now()) {
+      loading = false;
+      rowControlsListener?.();
+      return true;
+    }
     const query = queryResolver(targetViewer);
     if (!query) {
       loading = false;
@@ -532,6 +803,16 @@ export function createArExperiencesLayer({
       rowControlsListener?.();
       return true;
     }
+    tooHigh = query.tooHigh === true;
+    if (tooHigh) {
+      clearRetry();
+      loading = false;
+      error = null;
+      available = true;
+      rowControlsListener?.();
+      return true;
+    }
+    clearRetry();
     const controller = new AbortController();
     requestController = controller;
     const forwardAbort = () => controller.abort(signal?.reason);
@@ -545,7 +826,8 @@ export function createArExperiencesLayer({
         lon: String(query.lon),
         radiusM: String(query.radiusM),
         providers: providerSelection,
-        includePast: includePast ? '1' : '0',
+        // Ended records come too, so the row can say how many Past is hiding.
+        includePast: '1',
       });
       const payload = await fetchJson(`/api/ar-content?${params}`, {
         signal: controller.signal,
@@ -561,10 +843,21 @@ export function createArExperiencesLayer({
         Array.isArray(payload?.experiences) ? payload.experiences : []
       )
         .map(normalizeArExperience)
-        .filter(Boolean);
+        .filter(Boolean)
+        // Entity ids must be unique, so a provider's repeats are dropped.
+        .filter(
+          (
+            (seen) =>
+            ({ providerId, id }) => {
+              const key = `${providerId}:${id}`;
+              return !seen.has(key) && Boolean(seen.add(key));
+            }
+          )(new Set()),
+        );
       const nextFingerprint = visualFingerprint(nextProviders, nextExperiences);
       providers = nextProviders;
       experiences = nextExperiences;
+      lastQuery = query;
       registerCredits();
       if (nextFingerprint !== renderFingerprint) {
         renderFingerprint = nextFingerprint;
@@ -574,14 +867,18 @@ export function createArExperiencesLayer({
       const selectedProviders = providers.filter((provider) =>
         selected.has(provider.id),
       );
-      const failures = selectedProviders.filter(
-        (provider) => provider.status === 'error',
+      const failures = selectedProviders.filter(({ status }) =>
+        ['error', 'rate-limited'].includes(status),
       );
       const staleProviders = selectedProviders.filter(
         (provider) => provider.status === 'stale',
       );
       const providerIssues = [...failures, ...staleProviders];
-      available = providers.some(providerAvailable);
+      const configured = providers.some(providerAvailable);
+      const allFailed =
+        selectedProviders.length > 0 &&
+        failures.length === selectedProviders.length;
+      available = configured && !allFailed;
       stale = staleProviders.length > 0;
       degraded = providerIssues.length > 0;
       error =
@@ -593,9 +890,17 @@ export function createArExperiencesLayer({
                   `${provider.label} ${provider.status === 'stale' ? 'is using cached data' : 'is unavailable'}`,
               )
               .join(' · ')
-          : null;
+          : configured
+            ? null
+            : 'No AR provider is set up on this server yet';
       source = sourceLabel();
-      if (!stale) lastUpdate = now();
+      if (!stale && available) lastUpdate = now();
+      requestFailed = false;
+      if (selected) notifySelection();
+      const waits = providerIssues
+        .map((provider) => provider.retryInSec)
+        .filter((seconds) => seconds > 0);
+      if (waits.length > 0) scheduleRetry(Math.min(...waits));
       rowControlsListener?.();
       return true;
     } catch (caught) {
@@ -615,6 +920,14 @@ export function createArExperiencesLayer({
       degraded = retainStale;
       stale = retainStale;
       available = retainStale;
+      requestFailed = true;
+      if (selected) notifySelection();
+      if (caught?.status === 429) {
+        error = 'Too many searches in a row';
+        scheduleRetry(caught.retryInSec > 0 ? caught.retryInSec : 5, {
+          block: true,
+        });
+      }
       return true;
     } finally {
       signal?.removeEventListener?.('abort', forwardAbort);
@@ -643,9 +956,7 @@ export function createArExperiencesLayer({
       );
       installInteraction();
       removeMoveEnd =
-        viewer.camera?.moveEnd?.addEventListener?.(() => {
-          if (enabled) void update(viewer);
-        }) || null;
+        viewer.camera?.moveEnd?.addEventListener?.(onCameraStop) || null;
       overlayHost.setVisible(AR_OVERLAY_SOURCE_ID, false);
       return true;
     },
@@ -659,7 +970,10 @@ export function createArExperiencesLayer({
     },
 
     disable() {
+      clearSelection();
       enabled = false;
+      clearRetry();
+      clearMoveTimer();
       requestController?.abort();
       if (dataSource) dataSource.show = false;
       overlayHost.clearSource(AR_OVERLAY_SOURCE_ID);
@@ -670,7 +984,12 @@ export function createArExperiencesLayer({
     update,
 
     destroy(targetViewer = viewer) {
+      clearSelection();
+      selectionListener = null;
+      managedRefresh = null;
       enabled = false;
+      clearRetry();
+      clearMoveTimer();
       requestController?.abort();
       requestController = null;
       removeMoveEnd?.();
@@ -687,6 +1006,10 @@ export function createArExperiencesLayer({
       providers = [];
       experiences = [];
       renderFingerprint = '';
+      lastQuery = null;
+      hidden = {};
+      shownByProvider = new Map();
+      sampleCount = 0;
       rowControlsListener = null;
       return true;
     },
@@ -712,10 +1035,20 @@ export function createArExperiencesLayer({
           visibilityFilterChanged = true;
         }
       }
-      if (!shouldRefresh) return true;
-      if (visibilityFilterChanged) render();
+      // These two filter what is already loaded, so they need no search.
+      for (const [key, current, apply] of [
+        ['includeUpcoming', includeUpcoming, (v) => (includeUpcoming = v)],
+        ['nearbyOnly', nearbyOnly, (v) => (nearbyOnly = v)],
+      ]) {
+        if (typeof params[key] !== 'boolean' || params[key] === current)
+          continue;
+        apply(params[key]);
+        visibilityFilterChanged = true;
+      }
+      if (!visibilityFilterChanged) return true;
+      render();
       rowControlsListener?.();
-      if (enabled && shouldRefresh) void update(viewer);
+      if (enabled && shouldRefresh) search();
       return true;
     },
 
@@ -723,12 +1056,76 @@ export function createArExperiencesLayer({
       return {
         providers: providerSelection,
         includePast,
+        includeUpcoming,
+        nearbyOnly,
       };
     },
 
+    /** The detail card's content, or null when nothing is selected. */
+    getSelection() {
+      return selected
+        ? describeArExperience(selected, {
+            provider: providerOf(selected),
+            nowMs: now(),
+            stale:
+              stale &&
+              (requestFailed || providerOf(selected)?.status === 'stale'),
+          })
+        : null;
+    },
+
+    clearSelection,
+
+    /** Open the selected experience. Only an explicit press calls this. */
+    launchSelection() {
+      if (!selected || isSample(selected)) return false;
+      return launch(selected) !== false;
+    },
+
+    /** Let the layer manager run and record the searches this layer starts. */
+    attachRefresh(refresh) {
+      managedRefresh = typeof refresh === 'function' ? refresh : null;
+    },
+
+    setSelectionListener(listener) {
+      selectionListener = typeof listener === 'function' ? listener : null;
+    },
+
     getRowControls() {
+      const shown = experienceByEntityId.size;
+      const legend = providers
+        .filter(({ id }) => shownByProvider.has(id))
+        .map((provider) => ({
+          label: provider.sample
+            ? `${provider.label} (not live)`
+            : provider.label,
+          color: provider.color,
+          count: shownByProvider.get(provider.id),
+          blurb: provider.attribution || '',
+        }));
       return {
-        chips: createArProviderChips(providers, providerSelection, includePast),
+        chips: createArProviderChips(
+          providers,
+          providerSelection,
+          includePast,
+          {
+            includeUpcoming,
+            nearbyOnly,
+            canClear:
+              hiddenTotal() > 0 ||
+              nearbyOnly ||
+              !includeUpcoming ||
+              providerSelection !== DEFAULT_AR_PROVIDER_SELECTION,
+          },
+        ),
+        legend: legend.length > 1 ? legend : [],
+        info: describeArResultNote({
+          sampleCount,
+          shown,
+          hidden,
+          providers: providers.filter(({ id }) => selectedIds().has(id)),
+          radiusM: lastQuery?.radiusM,
+        }),
       };
     },
 
@@ -737,16 +1134,47 @@ export function createArExperiencesLayer({
     },
 
     getStats() {
+      const shown = experienceByEntityId.size;
+      let guidance = null;
+      if (tooHigh)
+        guidance = {
+          status: 'zoom-in',
+          statusMessage: 'Zoom in to look for AR experiences.',
+        };
+      else if (!loading && !error && available && lastQuery) {
+        const ids = selectedIds();
+        const reaches = providers
+          .filter(({ id }) => ids.has(id))
+          .map(({ effectiveRadiusM }) => effectiveRadiusM)
+          .filter(Number.isFinite);
+        const statusMessage = describeArEmptyResult({
+          shown,
+          hidden,
+          selectedCount: ids.size,
+          radiusM: reaches.length ? Math.max(...reaches) : lastQuery.radiusM,
+        });
+        if (statusMessage) guidance = { status: 'empty', statusMessage };
+      }
+      const wait = retryInSec();
       return {
         count: experienceByEntityId.size,
         lastUpdate,
-        source,
+        source:
+          sampleCount > 0 && sampleCount < shown
+            ? `${source} (includes sample data)`
+            : source,
         loading,
         degraded,
         stale,
         available,
         status: !available && !loading ? 'unavailable' : undefined,
         error,
+        ...(guidance || {}),
+        ...(wait === null ? {} : { retryInSec: wait }),
+        ...(loading ? { loadingLabel: 'looking around the map center' } : {}),
+        ...(shown > 0 && sampleCount === shown
+          ? { mode: 'sim', coverage: 'sample data, not live' }
+          : {}),
       };
     },
   };

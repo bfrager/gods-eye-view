@@ -326,6 +326,8 @@ const OPTION_GROUPS = Object.freeze({
   'ar-experiences': Object.freeze([
     arProviderSelectionOption('providers', 'p'),
     booleanOption('includePast', 'h', false),
+    booleanOption('includeUpcoming', 'u', true),
+    booleanOption('nearbyOnly', 'n', false),
   ]),
   traffic: Object.freeze([
     enumOption('roadMode', 'r', null, ['tomtom', 'osm', 'hybrid'], {

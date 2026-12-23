@@ -5,6 +5,14 @@
   OSCP operator retain independent filters, status, attribution, and launch
   links; expired experiences are opt-in through the Past filter. ARpoise stays
   disabled by default pending maintainer reuse and rate-limit confirmation.
+  Picking a place opens a detail card, and only the card's button opens the
+  provider link. The row now explains an empty view, a missing provider, a
+  failed search and a rate limit, which counts down and retries by itself.
+  **Upcoming** and **Within 1 km** join the Past filter and travel in share
+  links. A provider's own 429 is honored for its `Retry-After`. Small camera
+  moves reuse the last search. `GEOVERSE_SAMPLE_DATA=1` adds made-up places in
+  San Francisco for demos, marked as sample data everywhere they appear. See
+  [docs/AR-EXPERIENCES.md](docs/AR-EXPERIENCES.md).
 
 - Public Overpass instances are no longer used by default. Street Traffic
   roads come from TomTom flow tiles, OpenFreeMap vector tiles, or both, chosen

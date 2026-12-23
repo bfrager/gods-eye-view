@@ -3,6 +3,7 @@ import {
   readResponseTextCapped,
 } from '../sources/httpBody.js';
 import { MAX_AR_PROVIDER_SELECTION_CHARS } from '../data/arProviderContract.js';
+import { buildArSamplePayload } from './arSampleExperiences.js';
 
 const ARPOISE_DIRECTORY_URL =
   'https://www.arpoise.com/php/dir/web/porpoise.php';
@@ -14,10 +15,14 @@ const STALE_CACHE_MS = 15 * 60_000;
 const MAX_EXPERIENCES_PER_PROVIDER = 250;
 const MAX_OSCP_INSTANCES = 24;
 const MAX_PROVIDER_CONCURRENCY = 4;
+const LOCAL_RETRY_AFTER_SEC = 5;
+const DEFAULT_PROVIDER_COOLDOWN_SEC = 30;
+const MAX_PROVIDER_COOLDOWN_SEC = 15 * 60;
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 
 const PROVIDER_COLORS = Object.freeze({
   geoverse: '#44d7b6',
+  'geoverse-sample': '#ff8fc7',
   meshmap: '#8b7cff',
   arpoise: '#ffb347',
   oscp: '#4aa8ff',
@@ -133,6 +138,33 @@ function boolEnv(value, fallback = false) {
   return /^(1|true|yes|on)$/i.test(String(value).trim());
 }
 
+/** Account ids are not names, so a record without a real name has no creator. */
+function creatorName(value) {
+  const text = cleanText(value, 120);
+  return text && !/^[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$/i.test(text)
+    ? text
+    : null;
+}
+
+/** Seconds to stay away from a provider that asked for a pause. */
+function providerCooldownSec(value, nowMs) {
+  const text = String(value ?? '').trim();
+  const seconds = /^\d+$/.test(text)
+    ? Number(text)
+    : (Date.parse(text) - nowMs) / 1000;
+  return Number.isFinite(seconds) && seconds > 0
+    ? Math.min(MAX_PROVIDER_COOLDOWN_SEC, Math.max(1, Math.ceil(seconds)))
+    : DEFAULT_PROVIDER_COOLDOWN_SEC;
+}
+
+function rateLimitError(provider, retryAtMs, nowMs) {
+  const error = new Error(`${provider.label} asked us to slow down`);
+  error.code = 'PROVIDER_RATE_LIMITED';
+  error.retryAtMs = retryAtMs;
+  error.retryInSec = Math.max(1, Math.ceil((retryAtMs - nowMs) / 1000));
+  return error;
+}
+
 function parseJsonArray(value) {
   if (!value) return [];
   try {
@@ -229,6 +261,26 @@ export function buildArProviderCatalog(env = process.env) {
     },
   ];
 
+  // Made-up places for demos. Off unless asked for, a provider of its own, and
+  // never fetched, so sample records cannot pass for a real Geoverse response.
+  if (boolEnv(env.GEOVERSE_SAMPLE_DATA, false)) {
+    providers.splice(1, 0, {
+      id: 'geoverse-sample',
+      label: 'Geoverse sample',
+      protocol: 'geoverse',
+      sample: true,
+      configured: true,
+      enabled: true,
+      reason: null,
+      color: PROVIDER_COLORS['geoverse-sample'],
+      attribution: 'Made-up sample data',
+      website: null,
+      maxRadiusM: 5_000,
+      _baseUrl: null,
+      _webUrl: null,
+    });
+  }
+
   let oscpCount = 0;
   const providerIds = new Set(providers.map(({ id }) => id));
   for (const [index, entry] of parseJsonArray(
@@ -281,6 +333,7 @@ export function publicArProvider(provider) {
     id: provider.id,
     label: provider.label,
     protocol: provider.protocol,
+    sample: provider.sample === true,
     configured: provider.configured === true,
     enabled: provider.enabled === true,
     reason: provider.reason || null,
@@ -346,9 +399,10 @@ function normalizeExperience(candidate, provider, query) {
     providerId: provider.id,
     providerLabel: provider.label,
     protocol: provider.protocol,
+    provenance: provider.sample === true ? 'sample' : 'live',
     title,
     description: cleanText(candidate.description, 500),
-    creator: cleanText(candidate.creator, 120),
+    creator: creatorName(candidate.creator),
     lat,
     lon,
     altitudeM: finiteNumber(candidate.altitudeM),
@@ -385,7 +439,7 @@ export function normalizeGeoverseExperiences(payload, provider, query) {
           id,
           title: entry?.name,
           description: entry?.description,
-          creator: entry?.creatorName || entry?.creatorId,
+          creator: entry?.creatorName,
           lat: entry?.lat ?? entry?.anchor?.lat,
           lon: entry?.lng ?? entry?.lon ?? entry?.anchor?.lng,
           altitudeM: entry?.altitude ?? entry?.anchor?.altitude,
@@ -419,7 +473,7 @@ export function normalizeMeshmapExperiences(payload, provider, query) {
           id: pin?.id,
           title: pin?.title,
           description: pin?.description || pin?.scanInstructions,
-          creator: pin?.creator || pin?.userName || pin?.userId,
+          creator: pin?.creator || pin?.userName,
           lat: pin?.latitude ?? pose.lat ?? pose.latitude,
           lon: pin?.longitude ?? pose.lon ?? pose.lng ?? pose.longitude,
           altitudeM: pose.h ?? pose.altitude,
@@ -608,15 +662,32 @@ function buildProviderRequest(provider, query) {
   return url;
 }
 
-async function fetchProviderExperiences(provider, query, fetchImpl) {
+async function readProviderPayload(provider, query, fetchImpl, nowMs) {
+  if (provider.sample === true)
+    return buildArSamplePayload(
+      { ...query, radiusM: Math.min(query.radiusM, provider.maxRadiusM) },
+      { now: nowMs, distance: haversineDistanceM },
+    );
   const response = await fetchImpl(buildProviderRequest(provider, query), {
     headers: providerHeaders(provider),
     redirect: 'error',
     signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
   });
+  if (response.status === 429) {
+    const cooldownSec = providerCooldownSec(
+      response.headers?.get?.('retry-after'),
+      nowMs,
+    );
+    await response.body?.cancel?.().catch(() => {});
+    throw rateLimitError(provider, nowMs + cooldownSec * 1000, nowMs);
+  }
   if (!response.ok)
     throw new Error(`${provider.label} returned HTTP ${response.status}`);
-  const payload = await readJsonCapped(response);
+  return readJsonCapped(response);
+}
+
+async function fetchProviderExperiences(provider, query, fetchImpl, nowMs) {
+  const payload = await readProviderPayload(provider, query, fetchImpl, nowMs);
   if (provider.protocol === 'geoverse') {
     if (!Array.isArray(payload?.experiences))
       throw new Error(
@@ -745,6 +816,7 @@ export function createArContentProxyPlugin({
   const providers = buildArProviderCatalog(env);
   const cache = new Map();
   const inFlight = new Map();
+  const cooldownUntil = new Map();
   const configuredLimit = Number(env.GEV_RATELIMIT_AR_PER_MIN ?? 60);
   const allowRequest = createRateLimiter(configuredLimit, now);
 
@@ -755,11 +827,14 @@ export function createArContentProxyPlugin({
     if (age <= FRESH_CACHE_MS)
       return { experiences: cached.experiences, cache: 'hit' };
     try {
+      const retryAt = cooldownUntil.get(provider.id) ?? 0;
+      if (retryAt > now()) throw rateLimitError(provider, retryAt, now());
       const request = coalesceProxyRequest(inFlight, key, async () => {
         const experiences = await fetchProviderExperiences(
           provider,
           query,
           fetchImpl,
+          now(),
         );
         cache.set(key, { experiences, cachedAt: now() });
         if (cache.size > 300) cache.delete(cache.keys().next().value);
@@ -767,11 +842,17 @@ export function createArContentProxyPlugin({
       });
       return await request.promise;
     } catch (error) {
+      if (error?.code === 'PROVIDER_RATE_LIMITED')
+        cooldownUntil.set(
+          provider.id,
+          Math.max(cooldownUntil.get(provider.id) ?? 0, error.retryAtMs),
+        );
       if (cached && age <= STALE_CACHE_MS) {
         return {
           experiences: cached.experiences,
           cache: 'stale',
           error: cleanText(error?.message, 180),
+          retryInSec: error?.retryInSec ?? null,
         };
       }
       throw error;
@@ -792,8 +873,13 @@ export function createArContentProxyPlugin({
         sendJson(
           res,
           429,
-          { error: 'Rate limit exceeded', providers: [], experiences: [] },
-          { 'Retry-After': '5' },
+          {
+            error: 'Rate limit exceeded',
+            retryInSec: LOCAL_RETRY_AFTER_SEC,
+            providers: [],
+            experiences: [],
+          },
+          { 'Retry-After': String(LOCAL_RETRY_AFTER_SEC) },
         );
         return;
       }
@@ -847,11 +933,16 @@ export function createArContentProxyPlugin({
               status: result.cache === 'stale' ? 'stale' : 'ok',
               count: experiences.length,
               error: result.error || null,
+              retryInSec: result.retryInSec ?? null,
             });
             return experiences;
           } catch (error) {
             statuses.set(provider.id, {
-              status: 'error',
+              status:
+                error?.code === 'PROVIDER_RATE_LIMITED'
+                  ? 'rate-limited'
+                  : 'error',
+              retryInSec: error?.retryInSec ?? null,
               count: 0,
               error:
                 cleanText(error?.message, 180) || 'Provider request failed',
