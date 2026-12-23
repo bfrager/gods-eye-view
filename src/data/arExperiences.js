@@ -403,8 +403,11 @@ function defaultQueryResolver(viewer) {
   };
 }
 
-/** Whether a new camera stop is still well inside the last search. */
-export function isSameArSearch(previous, next) {
+/**
+ * Whether a new camera stop is still well inside the last search. `reachM` is
+ * how far the providers looked, which can be far less than the view's radius.
+ */
+export function isSameArSearch(previous, next, reachM = previous?.radiusM) {
   if (!previous || !next) return false;
   if (Math.abs(next.radiusM - previous.radiusM) > previous.radiusM * 0.2)
     return false;
@@ -414,7 +417,7 @@ export function isSameArSearch(previous, next) {
   if (lonDelta > 180) lonDelta = 360 - lonDelta;
   const east =
     lonDelta * metersPerDegree * Math.cos((previous.lat * Math.PI) / 180);
-  return Math.hypot(north, east) <= previous.radiusM * 0.1;
+  return Math.hypot(north, east) <= Math.min(previous.radiusM, reachM) * 0.1;
 }
 
 async function defaultFetchJson(url, { signal } = {}) {
@@ -500,6 +503,8 @@ export function createArExperiencesLayer({
   let moveTimer = null;
   let selected = null;
   let selectionListener = null;
+  let requestFailed = false;
+  let managedRefresh = null;
   const experienceByEntityId = new Map();
   const experienceByOverlayId = new Map();
 
@@ -520,6 +525,26 @@ export function createArExperiencesLayer({
       : null;
   }
 
+  /**
+   * Searches this layer starts by itself go through the layer manager when it
+   * is attached. The manager keeps its own record of the last failure, so a
+   * private retry that worked would leave the old error on the row.
+   */
+  function search() {
+    if (!managedRefresh) return void update(viewer);
+    requestController?.abort();
+    void Promise.resolve(managedRefresh()).catch(() => {});
+  }
+
+  function selectedReachM() {
+    const ids = selectedIds();
+    return Math.min(
+      ...providers
+        .filter(({ id }) => ids.has(id))
+        .map(({ effectiveRadiusM }) => effectiveRadiusM ?? Infinity),
+    );
+  }
+
   /** Count down once a second so the row stays true, then search again. */
   function scheduleRetry(seconds, { block = false } = {}) {
     clearRetry();
@@ -531,7 +556,7 @@ export function createArExperiencesLayer({
       if (!enabled) return;
       if (retryAt - now() <= 0) {
         clearRetry();
-        void update(viewer);
+        search();
         return;
       }
       rowControlsListener?.();
@@ -558,10 +583,10 @@ export function createArExperiencesLayer({
         !query.tooHigh &&
         !tooHigh &&
         !error &&
-        isSameArSearch(lastQuery, query)
+        isSameArSearch(lastQuery, query, selectedReachM())
       )
         return;
-      void update(viewer);
+      search();
     }, AR_MOVE_SETTLE_MS);
   }
 
@@ -870,6 +895,8 @@ export function createArExperiencesLayer({
             : 'No AR provider is set up on this server yet';
       source = sourceLabel();
       if (!stale && available) lastUpdate = now();
+      requestFailed = false;
+      if (selected) notifySelection();
       const waits = providerIssues
         .map((provider) => provider.retryInSec)
         .filter((seconds) => seconds > 0);
@@ -893,6 +920,8 @@ export function createArExperiencesLayer({
       degraded = retainStale;
       stale = retainStale;
       available = retainStale;
+      requestFailed = true;
+      if (selected) notifySelection();
       if (caught?.status === 429) {
         error = 'Too many searches in a row';
         scheduleRetry(caught.retryInSec > 0 ? caught.retryInSec : 5, {
@@ -957,6 +986,7 @@ export function createArExperiencesLayer({
     destroy(targetViewer = viewer) {
       clearSelection();
       selectionListener = null;
+      managedRefresh = null;
       enabled = false;
       clearRetry();
       clearMoveTimer();
@@ -1018,7 +1048,7 @@ export function createArExperiencesLayer({
       if (!visibilityFilterChanged) return true;
       render();
       rowControlsListener?.();
-      if (enabled && shouldRefresh) void update(viewer);
+      if (enabled && shouldRefresh) search();
       return true;
     },
 
@@ -1037,7 +1067,9 @@ export function createArExperiencesLayer({
         ? describeArExperience(selected, {
             provider: providerOf(selected),
             nowMs: now(),
-            stale: stale && providerOf(selected)?.status === 'stale',
+            stale:
+              stale &&
+              (requestFailed || providerOf(selected)?.status === 'stale'),
           })
         : null;
     },
@@ -1048,6 +1080,11 @@ export function createArExperiencesLayer({
     launchSelection() {
       if (!selected || isSample(selected)) return false;
       return launch(selected) !== false;
+    },
+
+    /** Let the layer manager run and record the searches this layer starts. */
+    attachRefresh(refresh) {
+      managedRefresh = typeof refresh === 'function' ? refresh : null;
     },
 
     setSelectionListener(listener) {
@@ -1122,7 +1159,10 @@ export function createArExperiencesLayer({
       return {
         count: experienceByEntityId.size,
         lastUpdate,
-        source,
+        source:
+          sampleCount > 0 && sampleCount < shown
+            ? `${source} (includes sample data)`
+            : source,
         loading,
         degraded,
         stale,

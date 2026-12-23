@@ -222,7 +222,7 @@ test('Geoverse nearby results become launchable normalized experiences', () => {
   assert.equal(experiences[0].providerId, 'geoverse');
   assert.equal(experiences[0].protocol, 'geoverse');
   assert.equal(experiences[0].title, 'Valencia Mural');
-  assert.equal(experiences[0].creator, 'creator-42');
+  assert.equal(experiences[0].creator, null, 'an account id is not a name');
   assert.equal(experiences[0].lat, 37.7599);
   assert.equal(experiences[0].lon, -122.4148);
   assert.equal(experiences[0].altitudeM, null);

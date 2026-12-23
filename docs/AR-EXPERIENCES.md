@@ -56,11 +56,13 @@ About two minutes, with no keys.
 1. Run `GEOVERSE_SAMPLE_DATA=1 npm run dev` and open `http://localhost:4173`.
 2. Under Data Layers, Utilities, turn on **AR Experiences** from far out. The
    row asks you to zoom in instead of searching the whole planet.
-3. Go to San Francisco. Rings appear, and the row says the data is made up.
+3. Under Locations choose **San Francisco**, then **Transamerica Pyramid**.
+   Rings appear, and the row says the data is made up.
 4. Click **Pyramid Signal**. The detail card opens. Nothing leaves the app until
    you press its button, and a sample's button is off.
 5. Turn on **Past**. Lantern Market appears, marked as ended.
-6. Turn on **Within 1 km**, then press **Clear filters**.
+6. Zoom out until more rings appear. Turn on **Within 1 km**, then press
+   **Clear filters**.
 7. Pan out over the ocean. The row says nothing is there and how far it looked.
 
 To check it and take screenshots, leave the app running and run

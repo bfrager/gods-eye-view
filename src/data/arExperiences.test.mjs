@@ -9,6 +9,7 @@ import {
   resolveSelectedArProviderIds,
   toggleArProviderSelection,
 } from './arExperiences.js';
+import { LayerLifecycle } from './lifecycle.js';
 
 const PROVIDERS = Object.freeze([
   { id: 'geoverse', label: 'Geoverse', enabled: true, configured: true, color: '#44d7b6' },
@@ -807,4 +808,83 @@ test('a repeated record is drawn once instead of failing the search', async () =
   });
   assert.equal(layer.getStats().count, 2);
   assert.equal(layer.getStats().error, null);
+});
+
+test('a retry that works clears the failure the layer manager recorded', async () => {
+  let calls = 0;
+  let clock = NOW;
+  const timers = [];
+  const layer = createArExperiencesLayer({
+    now: () => clock,
+    setTimer: (callback, delay) => timers.push({ callback, at: clock + delay }),
+    clearTimer: () => {},
+    queryResolver: () => ({ lat: 37.7599, lon: -122.4148, radiusM: 5000 }),
+    fetchJson: async () => {
+      calls += 1;
+      if (calls === 2) throw Object.assign(new Error('Rate limit exceeded'), { status: 429, retryInSec: 1 });
+      return { providers: PROVIDERS, experiences: EXPERIENCES };
+    },
+    overlayHost: { setEntries() {}, setVisible() {}, clearSource() {}, hitTest: () => null },
+    handlerFactory: () => ({ setInputAction() {}, destroy() {} }),
+  });
+  const manager = new LayerLifecycle({ dataSources: { add() {}, remove() {} }, scene: { canvas: {} } });
+  manager.register(layer);
+  layer.attachRefresh(() => manager.refreshLayer('ar-experiences'));
+  const row = () => manager.getAll().find(({ id }) => id === 'ar-experiences').stats;
+  await manager.setEnabled('ar-experiences', true);
+  await manager.refreshLayer('ar-experiences');
+  if (calls === 1) await manager.refreshLayer('ar-experiences');
+  assert.match(row().managerRefreshError, /Too many searches/);
+
+  clock += 1_000;
+  timers.at(-1).callback();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(calls, 3);
+  assert.equal(row().error, null);
+  assert.equal(row().managerRefreshError, null);
+  await manager.setEnabled('ar-experiences', false);
+});
+
+test('a pan past what the providers searched looks again, even in a wide view', async () => {
+  let calls = 0;
+  let query = { lat: 37.7599, lon: -122.4148, radiusM: 100_000 };
+  const h = await harness({
+    query: () => query,
+    fetchJson: async () => {
+      calls += 1;
+      return {
+        providers: [{ ...PROVIDERS[0], effectiveRadiusM: 5000, coverageLimited: true }],
+        experiences: [],
+      };
+    },
+  });
+  query = { ...query, lat: 37.8408 };
+  h.listeners.move();
+  await h.advance(1_000);
+  assert.equal(calls, 2);
+});
+
+test('open details say when they became a saved copy and when they are fresh again', async () => {
+  let reply = answer(EXPERIENCES);
+  const h = await harness({ fetchJson: (...args) => reply(...args) });
+  const kinds = [];
+  h.entries()[0].activate();
+  h.layer.setSelectionListener((selection) => kinds.push(selection?.noticeKind));
+  reply = async () => { throw new Error('AR search is down'); };
+  await h.layer.update();
+  assert.equal(kinds.at(-1), 'stale');
+  reply = answer(EXPERIENCES);
+  await h.layer.update();
+  assert.equal(kinds.at(-1), null);
+  reply = answer(EXPERIENCES, PROVIDERS.map((provider) => ({ ...provider, status: 'stale' })));
+  await h.layer.update();
+  assert.equal(kinds.at(-1), 'stale');
+});
+
+test('a mix of live and sample places names the sample data in its source', async () => {
+  const { layer } = await harness({
+    fetchJson: answer([EXPERIENCES[0], { ...EXPERIENCES[1], provenance: 'sample' }]),
+  });
+  assert.equal(layer.getStats().mode, undefined);
+  assert.match(layer.getStats().source, /includes sample data/);
 });

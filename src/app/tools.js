@@ -97,7 +97,13 @@ export function createApplicationTools({
   const arExperiences = dataManager.layers.get('ar-experiences')?.module;
   if (arExperiences) {
     const arExperienceCard = createArExperienceCard({ layer: arExperiences });
-    defer(() => arExperienceCard?.destroy());
+    arExperiences.attachRefresh(() =>
+      dataManager.refreshLayer('ar-experiences'),
+    );
+    defer(() => {
+      arExperiences.attachRefresh(null);
+      arExperienceCard?.destroy();
+    });
   }
   if (startChrome)
     defer(startChrome({ loadingScreen, styleManager, dataManager, signal }));
