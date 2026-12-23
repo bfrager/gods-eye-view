@@ -51,7 +51,9 @@ jobs:
 
       - name: Check published layer-token allocations
         if: github.event_name == 'pull_request'
-        run: npm run layer-token:check -- --base-ref origin/main
+        # Compare with the branch this pull request merges into. That is main
+        # for most, and a fork's main can predate the token ledger.
+        run: npm run layer-token:check -- --base-ref "origin/${GITHUB_BASE_REF}"
 
       - name: Run unit tests
         run: npm test
