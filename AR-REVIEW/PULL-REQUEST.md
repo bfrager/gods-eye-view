@@ -1,0 +1,83 @@
+<!-- Title: feat(ar): add an AR Experiences layer -->
+<!-- Base: bilawalsidhu/gods-eye-view main. Head: bfrager/gods-eye-view feat/ar-experiences. NOT OPENED YET. -->
+
+## What this changes
+
+Adds **AR Experiences** to the Events group: places near the map centre where an AR app has something to show, each with a map card, the item card and a link to open it.
+
+It isn't tied to one AR platform. A server sets up the providers it wants, and each gets its own chip, colour, state and credit:
+
+- **ARpoise**, its public directory (no key)
+- **Open AR Cloud** discovery servers, any number, in both protocols the project publishes
+- **Geoverse** servers
+- **MeshMap** (see "Known limits")
+
+**No provider is on by default**, so a fresh install shows the row and "No AR provider is set up on this server". ARpoise needs no key, but it publishes no terms for this use, so it stays off until its makers agree or an operator turns it on.
+
+**Why a layer and not Data Library entries:** the library points one manifest at one source. This merges several live searches that follow the camera, each with its own protocol, pause and link rules, into one filterable set.
+
+## How I verified it
+
+- [x] `npm run build`
+- [x] `npm test`: 24,740 passed, 0 failed
+- [ ] `npm run test:track`: 99 passed, 13 failed. An untouched checkout of the same `main` commit fails the same 13 here (aircraft ground heights, plus console errors from terrain-service 502s), so this change adds none
+- [x] Feature gate: `node scripts/qa-ar-experiences.mjs --live` (new, 32 checks on desktop and phone, all pass)
+- [x] `format:check`, `check:boundaries`, `i18n`, `layer-token:check`
+
+macOS, Node 24.23.0, Chrome 159, keyless.
+
+| Provider | Tested how | Result |
+| --- | --- | --- |
+| ARpoise | Live, through the app | Pass. Lists a real work in Munich and answers cleanly where there is none |
+| Open AR Cloud, reference server | A local server built from its published routes | Pass. No public operator was reachable |
+| Open AR Cloud, Tile38 server | Its README's documented answer | Pass. Not live |
+| Geoverse | Stubbed answers and the sample feed, through the app | Pass. Not live |
+| MeshMap | Stub only | Unconfirmed: it publishes no API reference |
+
+## New layer checklist
+
+**Screenshots**
+
+| Map and filters | Place opened | Live ARpoise result, Munich |
+| --- | --- | --- |
+| ![Filters](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/desktop-1-filters.jpg) | ![Details](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/desktop-3-details.jpg) | ![Munich](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/desktop-8-live-arpoise.jpg) |
+
+| Phone: filters | Phone: place | Phone: rate limited | Phone: nothing here | Phone: search failed |
+| --- | --- | --- | --- | --- |
+| ![](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/phone-1-filters.jpg) | ![](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/phone-3-details.jpg) | ![](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/phone-4-rate-limited.jpg) | ![](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/phone-5-empty.jpg) | ![](https://raw.githubusercontent.com/bfrager/gods-eye-view/feat/ar-experiences-review/AR-REVIEW/screenshots/phone-6-error.jpg) |
+
+The San Francisco places are made-up samples (`GEOVERSE_SAMPLE_DATA=1`). The Munich one is real.
+
+**Recording**
+
+<!-- Drag AR-REVIEW/ar-experiences.webm here (21 s, 2.1 MB). -->
+
+**Proposed category**
+
+Category: **Events**. Most entries are temporary: exhibitions and installations with a start and an end.
+
+**Data source and licence**
+
+- Source (provider and endpoint): `www.arpoise.com/php/dir/web/porpoise.php`; each operator's Open AR Cloud, Geoverse or MeshMap address
+- Licence or terms (link): ARpoise publishes none for its directory data ([software: GPL-3.0](https://github.com/ARPOISE/ARpoise)); the others are set by each operator; [MeshMap terms](https://www.meshmap.com/terms)
+- Attribution shown in the app: "AR experiences: {provider}", added when a provider is first asked
+- Needs a key? Optional: none for ARpoise; Open AR Cloud and MeshMap depend on the operator
+- Fetched at runtime, or bundled in the repo: runtime; nothing bundled but eight made-up sample places
+
+- [x] Added a row to `DATA_SOURCES.md` (four)
+- [x] Credit is registered in `src/data/dataCredits.js`
+- [x] Share-link token assigned with `npm run layer-token:next`: `03`
+
+## Known limits
+
+- MeshMap's connector follows an unconfirmed contract. I'm happy to drop it if you'd rather ship only what has been seen working.
+- ARpoise lists a place only while the map centre is inside that place's own range (300 m for the Munich one), whatever radius is sent. The row says so.
+- Markers stand on the ground. The heights providers give don't share a datum, so they aren't used.
+- Voice doesn't toggle the layer (prompt budget, as for Shipwrecks).
+- Translations in 12 languages were written with AI help and haven't been read by native speakers.
+
+## Docs
+
+- [x] A `changelog.d/<pr-number>-<slug>.md` fragment added (named `0000-…` until this has a number) and `docs/CURRENT-STATE.md` updated
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
