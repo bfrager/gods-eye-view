@@ -376,6 +376,7 @@ export const SHARE_VIEW_LAYER_OPTION_ABSENT = Object.freeze({
     national: true,
     international: true,
   }),
+  'ar-experiences': Object.freeze({ past: false, upcoming: true, near: false }),
   'wildlife-sightings': Object.freeze({ confirmed: false, taxa: 'all' }),
 });
 

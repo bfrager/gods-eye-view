@@ -11,6 +11,7 @@ export const SPRITE_LAYER_ORDER = Object.freeze([
   'firms',
   'fire-perimeters',
   'wildlife-sightings',
+  'ar-experiences',
   'bikeshare',
   'transit',
   'transit-motion',

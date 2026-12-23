@@ -838,6 +838,29 @@ export function railFeedCredit(feed) {
   };
 }
 
+/**
+ * An AR provider's credit, registered the first time it is asked.
+ * @param {{ id: string, attribution: string, website: string|null }} provider
+ * @returns {{ key: string, html: string }}
+ */
+export function arProviderCredit({ id, attribution, website }) {
+  const escape = (text) =>
+    String(text)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  const name = escape(attribution);
+  return {
+    key: `ar-${id}`,
+    html: `AR experiences: ${
+      website
+        ? `<a href="${escape(website)}" target="_blank" rel="noopener">${name}</a>`
+        : name
+    }`,
+  };
+}
+
 /** Registered when the Bhote Koshi event reconstruction activates. */
 export const BHOTE_KOSHI_CREDIT = {
   key: 'bhote-koshi-2026',

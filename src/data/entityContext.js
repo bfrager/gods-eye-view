@@ -182,6 +182,7 @@ const KINDS = Object.freeze({
     // Deaths lead, as on its map card.
     headline: ['casualties', 'depthM'],
   },
+  'ar-experiences': { kind: msg('AR experience'), icon: 'view_in_ar' },
   // A placemark of an S2 GhostMaps map; its map and category read as facts.
   's2-ghostmaps': { kind: msg('report'), icon: 'flag' },
   // A sampled cell of the GNSS Integrity layer: its low-accuracy score and

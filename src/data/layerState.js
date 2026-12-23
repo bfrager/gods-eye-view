@@ -498,6 +498,12 @@ const OPTION_GROUPS = Object.freeze({
     booleanOption('national', 'n', true),
     booleanOption('international', 'i', true),
   ]),
+  // Which AR providers show is not shared: they differ by server.
+  'ar-experiences': Object.freeze([
+    booleanOption('past', 'p', false),
+    booleanOption('upcoming', 'u', true),
+    booleanOption('near', 'n', false),
+  ]),
   'wildlife-sightings': Object.freeze([
     booleanOption('confirmed', 'c', false),
     enumOption(
@@ -893,6 +899,12 @@ export const LAYER_STATE_REGISTRY = Object.freeze([
     id: 'alpr-cameras',
     token: 'p',
     disposition: 'enabled-only',
+  }),
+  Object.freeze({
+    id: 'ar-experiences',
+    token: '03',
+    disposition: 'enabled+options',
+    optionOwner: 'ar-experiences',
   }),
   Object.freeze({
     id: 'bhote-koshi-2026',

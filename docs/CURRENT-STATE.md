@@ -422,6 +422,52 @@ Clicking the card opens the Wikipedia article (else the Wikidata item), the
 wreck's own web page when EMODnet lists one, else EMODnet's portal. Voice does
 not toggle this layer yet (prompt budget, as for the airspace layer).
 
+## AR Experiences — Geoverse, ARpoise, Open AR Cloud and MeshMap
+
+The Events group includes **AR Experiences** (`ar-experiences`, share-link token
+`03`), off by default: places near the map centre where an AR app has something
+to show. No provider is on by default, and with none set up the row says so.
+`/api/ar-experiences` asks each provider set up in the environment
+(`server/providers/arExperiences/catalog.js`; `.env.example` lists the
+settings) and answers with every provider's state beside the places. Addresses
+and keys stay on the server.
+
+- **Geoverse**: `GET /v1/experiences/nearby`, at most 5 km. Each place links to
+  its page on the configured site.
+- **ARpoise**: its public directory, off until `ARPOISE_ENABLED=1` because it
+  publishes no terms for this use. It ignores the radius and lists a place only
+  while the point asked about is inside that place's own range, which the row
+  says. Its error 21 ("No POIs found") is an empty answer. On a touch device
+  the card opens the ARpoise app, elsewhere its site.
+- **Open AR Cloud**: any number of operators, in either of its two published
+  protocols: the reference server (`/topics`, then `/scrs/{topic}` for an H3
+  cell chosen to cover the search) or SCD-FastAPI-Tile38 (`/search/nearby`).
+  Only an HTML reference becomes a link, since a bare model would download.
+- **MeshMap**: unconfirmed. It publishes no API reference; only pins marked
+  public are read.
+- **Geoverse sample** (`GEOVERSE_SAMPLE_DATA=1`): made-up places in San
+  Francisco for demos and tests. They draw as hollow rings, say "Sample data,
+  not live" on the map card, the item card and the row, and open nothing.
+
+A search covers half the eye's height, from 1.5 to 100 km, round the ground at
+the view's centre; above 250 km the row asks to zoom in. It runs again on a
+camera stop that leaves the last search (a tenth of how far the providers
+look), and every two minutes. The proxy keeps an answer for 60 seconds, and
+serves it marked stale for 15 minutes while its provider fails. A provider's
+429 pauses that provider alone, for its `Retry-After` up to 15 minutes; the
+route's own limit is 60 searches a minute per address
+(`GEV_RATELIMIT_AR_PER_MIN`). At most 250 places per provider are kept, the
+nearest first. A broken answer is an error, never an empty result.
+
+Markers stand on the ground (`createFloorPins`); the heights providers give are
+not read, as they do not share a datum. The row has a chip per provider (its
+colour, count and state), the filters Past, Upcoming and Within 1 km, and the
+six nearest places, which can be chosen without the map. The three filters
+round-trip in share links. Provider choices do not, since providers differ by
+server. Clicking a marker opens its map card and the item card. Voice does not
+toggle this layer yet (prompt budget). Browser gate:
+`scripts/qa-ar-experiences.mjs`.
+
 ## Wildlife Sightings — iNaturalist and Acartia
 
 **Wildlife Sightings** (`wildlife-sightings`, share-link token `9`) is off by
@@ -8180,6 +8226,7 @@ its criteria cannot be silently ignored.
 | Fire Perimeters 🔥                   | NIFC WFIGS current interagency perimeters (keyless, paged past the 2000-record cap); InciWeb catalog + incident page origin and update time checks for verified incident-page links                                                                                                                                                                                                                                                                                                                                                                                                                        | `src/layers/perimeters/` via `src/app/layers/perimeters.js`                                                                  | `/api/fire-perimeters` + `/api/fire-perimeters/inciweb/*`                                                                    | 5 min (server caches: catalog 1 h; publication 30 min)                                                                                                                                |
 | Prohibited & Restricted Airspace 🚫  | FAA Special Use Airspace prohibited (P) and restricted (R) zones (keyless FeatureServer, simplified geometry)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `src/layers/droneAirspace/` via `src/app/layers/droneAirspace.js`                                                            | `/api/drone-airspace`                                                                                                        | 1 h (server cache 1 h; stale-on-error)                                                                                                                                                |
 | Shipwrecks ⚓ (`shipwrecks`)         | EMODnet Human Activities heritage shipwrecks (European waters, keyless WFS, CC BY 4.0) and Wikidata (notable wrecks worldwide, keyless, CC0)                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `src/layers/shipwrecks/` via `src/app/layers/shipwrecks.js`                                                                  | `/api/shipwrecks`                                                                                                            | 6 h page check; server refresh once a day (stale-on-error up to 7 days)                                                                                                               |
+| AR Experiences ◈ (`ar-experiences`) | AR providers set up on the server: Geoverse, ARpoise's directory (keyless, off by default), Open AR Cloud servers and MeshMap; none by default                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `src/layers/arExperiences/` via `src/app/layers/arExperiences.js`; server `server/providers/arExperiences.js`                | `/api/ar-experiences`                                                                                                        | camera moveEnd and 2 min (server cache 60 s, stale 15 min)                                                                                                                            |
 | News ◆ (`news`)                      | The last 24 h of reports in two sections, Conflicts and Local, with hotspots, outlines and disputed areas: from a news server (`GEV_NEWS_ORIGIN`), else Core's own reading of GDELT 2.0 events (no key), Liveuamap (`LIVEUAMAP_API_KEY`) and World News API (`WORLDNEWSAPI_KEY`)                                                                                                                                                                                                                                                                                                                           | `src/layers/news/`; panel `src/ui/newsPanel.js`, `src/ui/news/`; server `server/providers/news.js`, `server/providers/news/` | `/api/news/hotspots`, `/api/news/feed`, `/api/news/outline` (forwarded to `GEV_NEWS_ORIGIN` when set, else answered by Core) | 2 min map refresh; Local re-read when the camera settles 0.8 s in a new half-degree cell below 3,000 km                                                                               |
 | Wildlife Sightings 🦉                | iNaturalist wildlife observed within 48 h (whales 7 d), per view; Acartia Salish Sea marine mammal coverage (keyless)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `src/layers/wildlifeSightings/` via `src/app/layers/wildlifeSightings.js`                                                    | `/api/inaturalist/observations`, `/api/inaturalist/grid`, `/api/acartia/sightings`                                           | camera moveEnd (600 ms debounce; enable settles 300 ms) + 5 min (observations 5 / 10 min; tiles 15 min; stale ≤ 1 h / 24 h)                                                           |
 
