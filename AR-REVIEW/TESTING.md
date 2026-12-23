@@ -47,6 +47,8 @@ Open http://localhost:4173, then Data Layers → Events → AR Experiences. Samp
 
 ## Before opening the pull request
 
+**The maintainer already declined this idea.** An earlier version, [bilawalsidhu/gods-eye-view#129](https://github.com/bilawalsidhu/gods-eye-view/pull/129), was closed on 24 September 2026: "An AR experience catalog is outside the project's scope." Asking whether that has changed, before opening a new one, is the safer first step.
+
 1. Decide on MeshMap: keep it as "unconfirmed", or remove it (recommended).
 2. Ask ARpoise's makers, Tamiko Thiel and Peter Graf, whether this use of their directory is fine.
 3. Rebase if `main` has moved, and rerun `npm run layer-token:check -- --base-ref <original main>`. If another layer took `03`, this one takes the next.

@@ -12,6 +12,8 @@ It isn't tied to one AR platform. A server sets up the providers it wants, and e
 - **Geoverse** servers
 - **MeshMap** (see "Known limits")
 
+**This follows #129**, which was closed as outside the project's scope. What is different now: it is rebuilt on the current layer interface, uses the shared item card in place of its own panel, is off unless an operator sets up a provider, and has been seen working with a live public source. If an AR layer is still out of scope, please say so and I'll keep it in my fork.
+
 **No provider is on by default**, so a fresh install shows the row and "No AR provider is set up on this server". ARpoise needs no key, but it publishes no terms for this use, so it stays off until its makers agree or an operator turns it on.
 
 **Why a layer and not Data Library entries:** the library points one manifest at one source. This merges several live searches that follow the camera, each with its own protocol, pause and link rules, into one filterable set.
