@@ -17,8 +17,10 @@ import {
   nonVesselSprite,
   vesselSprite,
 } from '../data/vesselSprites.js';
+import { arMarkSprite } from '../data/arMarks.js';
 import { nonVesselKind, vesselKind } from '../data/vesselTypes.js';
 
+const AR_LAYER = 'ar-experiences';
 const VESSEL_LAYERS = new Set(['ais-live-vessels']);
 const AIRCRAFT_KINDS = new Set(Object.keys(AIRCRAFT_CLASS_LABELS));
 /** The kind an aid to navigation is marked as: the map's buoy. */
@@ -50,6 +52,7 @@ const text = (value) =>
  */
 export function markKind(layerId, source) {
   if (!source) return '';
+  if (layerId === AR_LAYER) return text(source.arMark);
   const subject = source.modelSubject || source;
   if (isAircraftLayer(layerId)) {
     const own = text(source.aircraftClass);
@@ -87,6 +90,7 @@ export function markKind(layerId, source) {
 export function markSprite(layerId, kind = '') {
   if (isAircraftLayer(layerId))
     return aircraftIcon(AIRCRAFT_KINDS.has(kind) ? kind : 'airliner');
+  if (layerId === AR_LAYER) return arMarkSprite(kind);
   if (!VESSEL_LAYERS.has(layerId)) return '';
   return NON_VESSEL_MARKS.has(kind)
     ? nonVesselSprite(kind)

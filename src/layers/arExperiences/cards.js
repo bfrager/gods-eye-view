@@ -1,5 +1,5 @@
 import { distanceParts } from '../../data/distanceFormat.js';
-import { formatDate, t } from '../../i18n/index.js';
+import { formatDate, formatNumber, msg, t, tn } from '../../i18n/index.js';
 import { formatQuantity } from '../../ui/unitLabels.js';
 import { arTiming } from './records.js';
 
@@ -46,17 +46,95 @@ export function arWarning(record) {
     : null;
 }
 
+const KIND_WORDS = {
+  model: msg('3D object'),
+  points: msg('Point cloud'),
+  splat: msg('Gaussian splat'),
+  image: msg('Image'),
+  video: msg('Video'),
+  audio: msg('Sound'),
+  text: msg('Text'),
+  web: msg('Web page'),
+  live: msg('Live data'),
+};
+const SUBJECT_WORDS = {
+  plants: msg('Plants and trees'),
+  sealife: msg('Sea life'),
+  birds: msg('Birds'),
+  animals: msg('Animals'),
+  water: msg('Water'),
+  weather: msg('Weather'),
+  space: msg('Space'),
+  music: msg('Music'),
+  light: msg('Light'),
+  art: msg('Art'),
+  heritage: msg('Heritage'),
+  buildings: msg('Buildings'),
+  games: msg('Games'),
+  food: msg('Food and drink'),
+  transport: msg('Transport'),
+};
+const wordOf = (words, key) =>
+  Object.hasOwn(words, key ?? '') ? t(words[key]) : null;
+
+/** What the provider says is inside, or null where it doesn't say. */
+export function arContents({ contents }) {
+  if (!contents) return null;
+  const { kind, count, more, format, animated } = contents;
+  const what =
+    kind === 'model' && count
+      ? tn(count, '{count} 3D object', '{count} 3D objects', {
+          count: `${formatNumber(count)}${more ? '+' : ''}`,
+        })
+      : wordOf(KIND_WORDS, kind);
+  // The dot stays with the word before it when a narrow card wraps.
+  return (
+    what &&
+    [what, format, animated && t('Animated')].filter(Boolean).join('\u00a0· ')
+  );
+}
+
+/** What it seems to be about: guessed from its own words, so said as such. */
+export const arSubject = ({ subject }) => wordOf(SUBJECT_WORDS, subject);
+
+/** What it holds, for the top of either card. */
+export function arInside(record) {
+  return [
+    { field: 'arContents', label: t('Contents'), value: arContents(record) },
+    {
+      field: 'arSubject',
+      label: t('Likely subject'),
+      value: arSubject(record),
+    },
+  ].filter(({ value }) => value);
+}
+
 /** Labelled facts, for the map card and the item card alike. */
 export function arFacts(record, nowMs) {
   return [
     { label: t('When'), value: whenLine(record, nowMs) },
     { label: t('By'), value: record.creator },
-    { label: t('Content type'), value: record.contentType },
+    // The provider's own type, where it is none of the kinds known here.
+    {
+      label: t('Content type'),
+      value: arContents(record) ? null : record.contentType,
+    },
     {
       label: t('Distance'),
       value: t('{distance} from the map centre', {
         distance: formatArDistance(record.distanceM),
       }),
+    },
+  ].filter(({ value }) => value);
+}
+
+/** Facts with room only on the item card. */
+export function arMoreFacts({ keywords, visibleM }) {
+  return [
+    { label: t('Keywords'), value: keywords.join(', ') },
+    {
+      label: t('Visible within'),
+      value: visibleM && formatArDistance(visibleM),
     },
   ].filter(({ value }) => value);
 }
@@ -87,7 +165,9 @@ export function describeArExperience(
       arWarning(record),
       record.provider.label,
       record.description,
-      ...arFacts(record, nowMs).map(({ label, value }) => `${label}: ${value}`),
+      ...[...arInside(record), ...arFacts(record, nowMs)].map(
+        ({ label, value }) => `${label}: ${value}`,
+      ),
       linkLine(record, opensApps),
     ].filter(Boolean),
     target: (opensApps && record.appLink) || record.link,

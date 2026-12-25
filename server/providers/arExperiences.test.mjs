@@ -10,6 +10,7 @@ import {
   retryAfterSec,
 } from './arExperiences/adapters.js';
 import { buildArProviders, providerBaseUrl } from './arExperiences/catalog.js';
+import { contentKind, likelySubject } from './arExperiences/contents.js';
 
 const SF = { lat: 37.79, lon: -122.4, radiusM: 3000 };
 const PATH = '/?lat=37.79&lon=-122.4&radiusM=3000';
@@ -166,6 +167,111 @@ test('ARpoise: reads its directory, and "no POIs" is an empty answer', async (t)
   assert.equal(status(broken.body, 'arpoise'), 'error');
 });
 
+/** ARpoise's directory naming one place, whose layer redirects once. */
+const ARPOISE_SPOT = {
+  distance: 38,
+  visibilityRange: 300,
+  id: '91',
+  lat: 48139943,
+  lon: 11575854,
+  title: 'KH-Muc-waldwandel',
+  line1: 'Untitled',
+  object: { baseURL: 'www.arpoise.com/cgi-bin/ArpoiseDirectory.cgi' },
+};
+const arpoiseWeb =
+  (layers, spot = ARPOISE_SPOT) =>
+  (url) => {
+    const name = url.searchParams.get('layerName');
+    if (name === 'Arpoise-Directory')
+      return Response.json({ hotspots: [spot], errorCode: 0 });
+    const layer = layers[name];
+    return layer ? Response.json(layer) : new Response('', { status: 500 });
+  };
+const MUNICH = '/?lat=48.1374&lon=11.5755&radiusM=1500';
+
+test('ARpoise: looks inside each place once, following its redirect', async (t) => {
+  // As www.arpoise.com answered on 2026-12-25, shortened.
+  const branch = {
+    dimension: 3,
+    title: 'Fichte E 140',
+    object: { full: 'Fichte-37-Branch', poiLayerName: 'Default-Ww-fichte' },
+    animations: { onCreate: [{ type: 'rotate' }] },
+  };
+  const { get, asked } = await route(t, {
+    env: { ARPOISE_ENABLED: '1' },
+    upstream: arpoiseWeb({
+      'KH-Muc-waldwandel': {
+        errorCode: 21,
+        redirectionUrl: 'www.arpoise.com/cgi-bin/ArpoiseDirectory.cgi',
+        redirectionLayer: 'Default-Waldwandel',
+      },
+      'Default-Waldwandel': {
+        errorCode: 0,
+        hotspots: [
+          { dimension: 3, object: { full: 'InvisibleCube' } },
+          branch,
+          { ...branch, title: 'Pollen Storm' },
+        ],
+      },
+    }),
+  });
+  const [record] = (await get(MUNICH)).body.records;
+  assert.deepEqual(record.contents, {
+    kind: 'model',
+    format: null,
+    count: 2,
+    more: true,
+    animated: true,
+  });
+  assert.equal(record.subject, 'plants', 'told by its objects’ names');
+  assert.equal(record.visibleM, 300);
+  assert.equal(asked.length, 3);
+  assert.equal(asked[1].url.searchParams.get('lat'), '48.139943');
+  await get('/?lat=48.1375&lon=11.5755&radiusM=1500');
+  assert.equal(asked.length, 4, 'what is inside is remembered');
+});
+
+test('ARpoise: a place whose insides fail, or lie elsewhere, is still listed', async (t) => {
+  const broken = await route(t, {
+    env: { ARPOISE_ENABLED: '1' },
+    upstream: arpoiseWeb({}),
+  });
+  const { body } = await broken.get(MUNICH);
+  assert.equal(status(body, 'arpoise'), 'ok');
+  assert.equal(body.records[0].contents, null);
+
+  const looping = await route(t, {
+    env: { ARPOISE_ENABLED: '1' },
+    upstream: arpoiseWeb({
+      'KH-Muc-waldwandel': { redirectionLayer: 'KH-Muc-waldwandel' },
+    }),
+  });
+  assert.equal((await looping.get(MUNICH)).body.records.length, 1);
+  assert.equal(looping.asked.length, 4);
+
+  const elsewhere = await route(t, {
+    env: { ARPOISE_ENABLED: '1' },
+    upstream: arpoiseWeb(
+      {},
+      { ...ARPOISE_SPOT, object: { baseURL: 'internal.example/secret' } },
+    ),
+  });
+  assert.equal((await elsewhere.get(MUNICH)).body.records.length, 1);
+  assert.equal(elsewhere.asked.length, 1, 'no other server is asked');
+});
+
+test('reads a kind from stated types and guesses a subject from words', () => {
+  assert.equal(contentKind('GAUSSIAN_SPLATS', ['model/ply']), 'splat');
+  assert.equal(contentKind('POI', ['audio/wav']), 'audio');
+  assert.equal(contentKind('model/gltf+json'), 'model');
+  assert.equal(contentKind('constructor'), null);
+  assert.equal(likelySubject(['Whale Under the Bridge']), 'sealife');
+  assert.equal(likelySubject([null, ['castle'], 'A music show']), 'heritage');
+  assert.equal(likelySubject(['Bäume im Nebel']), 'plants');
+  assert.equal(likelySubject(['Lighthouse keeper', 'constructor']), null);
+  assert.equal(likelySubject([]), null);
+});
+
 test('Open AR Cloud reference server: topics, then records by H3 cell', async (t) => {
   const seen = [];
   // The routes of oscp-spatial-content-discovery (src/router.ts).
@@ -189,6 +295,8 @@ test('Open AR Cloud reference server: topics, then records by H3 cell', async (t
             id: 'c',
             type: '3D',
             title: topic,
+            keywords: ['castle', 'castle', 7, null],
+            definitions: [null, { type: 'animation', value: 'SPIN_UP' }],
             refs: [
               { contentType: 'model/gltf-binary', url: '/assets/a.glb' },
               ...(topic === 'history'
@@ -223,6 +331,14 @@ test('Open AR Cloud reference server: topics, then records by H3 cell', async (t
       ['oscp:city:history-1', 'model/gltf-binary', `${base}/page`],
     ],
   );
+  assert.deepEqual(records[0].contents, {
+    kind: 'model',
+    format: 'glTF',
+    count: null,
+    more: false,
+    animated: true,
+  });
+  assert.deepEqual(records[0].keywords, ['castle', '7']);
   seen.length = 0;
   await read({ _topics: ['history'] });
   assert.deepEqual(
@@ -303,6 +419,7 @@ test('Open AR Cloud Tile38 server: nearby search with its key', async (t) => {
   assert.equal(asked[0].url.pathname, '/search/nearby');
   assert.equal(asked[0].headers['x-api-key'], 'secret-lab-key');
   assert.equal(body.records[0].title, 'test model');
+  assert.equal(body.records[0].contents.kind, 'model');
   assert.equal(body.records[0].link, 'https://viewer.example.org/?id=uuid1');
   assert.ok(!JSON.stringify(body).includes('secret-lab-key'));
   const foreign = await get(PATH, {

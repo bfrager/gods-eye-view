@@ -12,6 +12,9 @@ export const DEFAULT_AR_FILTERS = Object.freeze({
   near: false,
 });
 
+/** What the markers show: each place's own symbol, or the same cube for all. */
+export const AR_ICON_STYLES = Object.freeze(['content', 'generic']);
+
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const text = (value) => (typeof value === 'string' && value ? value : null);
 const finite = (value) => (Number.isFinite(value) ? value : null);
@@ -40,6 +43,17 @@ function normalizeProvider(entry) {
   };
 }
 
+function normalizeContents(entry) {
+  if (!text(entry?.kind)) return null;
+  return {
+    kind: entry.kind,
+    format: text(entry.format),
+    count: entry.count > 0 ? Number(entry.count) : null,
+    more: entry.more === true,
+    animated: entry.animated === true,
+  };
+}
+
 function normalizeRecord(entry, providers) {
   const provider = providers.get(entry?.providerId);
   if (!provider || !text(entry.id)) return null;
@@ -51,6 +65,12 @@ function normalizeRecord(entry, providers) {
     description: text(entry.description),
     creator: text(entry.creator),
     contentType: text(entry.contentType),
+    contents: normalizeContents(entry.contents),
+    subject: text(entry.subject),
+    keywords: (Array.isArray(entry.keywords) ? entry.keywords : []).filter(
+      text,
+    ),
+    visibleM: entry.visibleM > 0 ? finite(entry.visibleM) : null,
     lat: entry.lat,
     lon: entry.lon,
     distanceM: finite(entry.distanceM) ?? 0,

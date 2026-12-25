@@ -93,6 +93,7 @@
   "application": {
     "exports": ["./application"],
     "modules": [
+      "src/data/arMarks.js",
       "src/data/flightLevelRule.js",
       "src/data/heldCameras.js",
       "src/ui/privacy/ExternalMediaNotice.vue",
@@ -5390,6 +5391,7 @@
       "./voice/actions"
     ],
     "modules": [
+      "src/data/arMarks.js",
       "src/data/flightLevelRule.js",
       "src/app/openingState.js",
       "src/data/floorPins.js",
@@ -7175,6 +7177,7 @@
   "application-layer-construction": {
     "exports": ["./application/layers"],
     "modules": [
+      "src/data/arMarks.js",
       "src/data/flightLevelRule.js",
       "scripts/qa-street-level.mjs",
       "src/annotations/annotationPalette.js",

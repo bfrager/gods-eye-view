@@ -438,7 +438,10 @@ and keys stay on the server.
   publishes no terms for its data. It ignores the radius and lists a place only
   while the point asked about is inside that place's own range, which the row
   says. Its error 21 ("No POIs found") is an empty answer. On a touch device
-  the card opens the ARpoise app, elsewhere its site.
+  the card opens the ARpoise app, elsewhere its site. The nearest six places are
+  also looked into: the layer each names, on ARpoise's own server only and
+  through at most two redirects, gives how many objects it places and whether
+  they move. That is kept for an hour, and never holds the list back over 4 s.
 - **Open AR Cloud**: any number of operators, in either of its two published
   protocols: the reference server (`/topics`, then `/scrs/{topic}` for an H3
   cell chosen to cover the search) or SCD-FastAPI-Tile38 (`/search/nearby`).
@@ -448,6 +451,24 @@ and keys stay on the server.
 - **Geoverse sample** (`GEOVERSE_SAMPLE_DATA=1`): made-up places in San
   Francisco for demos and tests. They draw as hollow rings, say "Sample data,
   not live" on the map card, the item card and the row, and open nothing.
+
+Each place says what is inside as far as its provider does
+(`server/providers/arExperiences/contents.js`):
+
+| Provider | Kind of content | Also |
+| --- | --- | --- |
+| ARpoise | 3D objects or images, with their number | Animated, how far it is visible |
+| Open AR Cloud, reference server | Its record type, else its files' media types | File format, animated, keywords |
+| Open AR Cloud, Tile38 server | Its `metatype`, else the media type | File format |
+| MeshMap (unconfirmed) | Its pin's content type | File format |
+| Geoverse | Not given by this route | |
+
+A **likely subject** (plants, sea life, music and so on) is guessed for every
+provider from the first known word in the title, keywords, object names, then
+description, and is labelled as a guess. The item card leads with both. A
+marker shows the subject's symbol, else the kind's, else a cube
+(`src/data/arMarks.js`); the row's **Icons** switch (`icons`, in share links)
+turns every marker back into the cube. No picture is fetched from a provider.
 
 A search covers half the eye's height, from 1.5 to 100 km, round the ground at
 the view's centre; above 250 km the row asks to zoom in. It runs again on a
