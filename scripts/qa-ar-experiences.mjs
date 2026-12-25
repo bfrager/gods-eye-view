@@ -11,8 +11,7 @@
  * is rate limited. Those last two answer the page's own request, so no
  * provider is contacted. The places are the server's made-up samples.
  *
- * `--live` adds one lookup of ARpoise's real directory in Munich; the server
- * then also needs ARPOISE_ENABLED=1.
+ * `--live` adds one lookup of ARpoise's real directory in Munich.
  *
  * Screenshots go to qa-shots/ar-experiences/ (git-ignored) or `--out <dir>`.
  */

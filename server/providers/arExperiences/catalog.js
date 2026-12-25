@@ -140,8 +140,8 @@ export function buildArProviders(env = process.env) {
       id: 'arpoise',
       label: 'ARpoise',
       protocol: 'arpoise',
-      // Off until its makers agree to this use of their directory.
-      state: isOn(env.ARPOISE_ENABLED) ? 'ready' : 'off',
+      // Keyless, so on unless switched off: the one provider a fresh install has.
+      state: isOff(env.ARPOISE_ENABLED) ? 'off' : 'ready',
       color: '#ffb347',
       attribution: 'ARpoise, by Tamiko Thiel and Peter Graf',
       website: 'https://www.arpoise.com',
