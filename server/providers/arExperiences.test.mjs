@@ -34,7 +34,8 @@ async function route(t, { env, upstream, now = () => Date.now() }) {
   const asked = [];
   let handler;
   arExperiencesProxy({
-    env,
+    // Each test turns on the providers it is about.
+    env: { ARPOISE_ENABLED: '0', ...env },
     now,
     warn: () => {},
     fetchImpl: async (url, init) => {
@@ -65,6 +66,15 @@ const experience = (extra) => ({
   lng: -122.4,
   creatorName: 'Studio',
   ...extra,
+});
+
+test('ARpoise alone is on by default, and can be switched off', () => {
+  const ready = (env) =>
+    buildArProviders(env)
+      .filter(({ state }) => state === 'ready')
+      .map(({ id }) => id);
+  assert.deepEqual(ready({}), ['arpoise']);
+  assert.deepEqual(ready({ ARPOISE_ENABLED: '0' }), []);
 });
 
 test('with nothing set up it asks no one and says so', async (t) => {
