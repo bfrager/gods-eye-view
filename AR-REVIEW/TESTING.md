@@ -1,6 +1,17 @@
-# AR Experiences: testing notes (23 December 2026)
+# AR Experiences: testing notes (24 December 2026)
 
 For review before the pull request. This folder is only on `feat/ar-experiences-review`; the pull request branch, `feat/ar-experiences`, doesn't have it.
+
+## New: what each experience holds
+
+| Platform | What it gives | Shown as | Tested |
+| --- | --- | --- | --- |
+| **ARpoise** | Its directory names a layer; that layer lists its objects | "12+ 3D objects · Animated", visible within 300 m | Live, Munich |
+| **Open AR Cloud** | Type, media types, keywords, animation | Kind, format, keywords | Stand-in server, 12 records |
+| **MeshMap** | A content type on each pin | Kind, format | Not confirmed |
+| **Geoverse** | Title and description only, on the route used here | Likely subject only | Sample feed |
+
+The likely subject is guessed from words, never stated by a platform, and the card says so. No platform reached so far sent a picture, so markers use symbols. The row's Icons switch picks "By content" (the default) or "Generic".
 
 ## Each platform
 
@@ -26,13 +37,13 @@ All three are fixed, and each has a test.
 
 ## Automated checks
 
-Run on 24 December on `c1c3fd1a9` merged with the original project's `main` at `77cdafc85`; it merges without conflicts. Node 24.23.0, macOS, no keys.
+Run on 24 December on `38695cabd`, which includes the original project's `main` at `77cdafc85`. Node 24.23.0, macOS, no keys.
 
 | Check | Result |
 | --- | --- |
 | Build, formatting, package boundaries, translations, layer token | Pass |
-| Full unit suite | 24,855 passed, 0 failed |
-| New AR browser gate, desktop and phone, with live ARpoise and no setting for it | 32 of 32 |
+| Full unit suite | 24,860 passed, 0 failed |
+| New AR browser gate, desktop and phone, with live ARpoise and no setting for it | 38 of 38 |
 | Flight-tracking harness (`test:track`) | **99 passed, 13 failed.** The original project without the AR layer (`80e203496`, 23 December) fails the same 13 on this Mac. They cover aircraft ground heights and errors from a terrain service that was refusing requests |
 
 The project asks for `test:track` to be green. It isn't on this machine with or without the layer, so the pull request text says so instead of ticking it.
