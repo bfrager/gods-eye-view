@@ -38,6 +38,8 @@ export function arExperiencesProxy({
   let allow;
   const cache = new Map();
   const inFlight = new Map();
+  /** What is inside a place, kept longer than the list of places. */
+  const memo = new Map();
   /** When each provider that answered 429 may be asked again. */
   const pausedUntil = new Map();
 
@@ -65,7 +67,7 @@ export function arExperiencesProxy({
     if (pauseLeftSec(provider.id) === null) {
       try {
         const value = await coalesceProxyRequest(inFlight, key, () =>
-          readArProvider(provider, query, { fetchImpl, now }),
+          readArProvider(provider, query, { fetchImpl, now, memo }),
         ).promise;
         cache.delete(key);
         cache.set(key, { value, at: now() });

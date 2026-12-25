@@ -1,4 +1,5 @@
 import { formatNumber, t, tn } from '../../i18n/index.js';
+import { arMark, arMarkerImage } from '../../data/arMarks.js';
 import { spriteDrawOrder } from '../../data/spriteOrder.js';
 import { createFloorPins, pinAnchor } from '../../data/floorPins.js';
 import { inputFor } from '../../input/dispatcher.js';
@@ -11,12 +12,15 @@ import { drawOf, findCamera, findFrame } from '../../render/rendererOf.js';
 import { groundAtViewCentre } from '../../render/viewCentre.js';
 import {
   arFacts,
+  arInside,
+  arMoreFacts,
   arTitle,
   arWarning,
   describeArExperience,
   formatArDistance,
 } from './cards.js';
 import {
+  AR_ICON_STYLES,
   AR_NEAR_M,
   DEFAULT_AR_FILTERS,
   isSameArSearch,
@@ -39,20 +43,6 @@ const MAX_EYE_HEIGHT_M = 250_000;
 /** Places a failed search leaves on the map go after this long. */
 const MAX_SHOWN_AGE_MS = 15 * 60_000;
 const ASKED = new Set(['ok', 'stale', 'error', 'rate-limited']);
-
-/** A cube in the provider's colour; a made-up place is a hollow ring. */
-function markerImage({ color, sample }) {
-  const disc = sample
-    ? `fill="#0b1420" fill-opacity="0.55" stroke="${color}" stroke-width="2.5" stroke-dasharray="4 2.5"`
-    : `fill="${color}" stroke="#ffffff" stroke-width="2"`;
-  const ink = sample ? color : '#0b1420';
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="104" height="104" viewBox="0 0 36 36">` +
-      `<circle cx="18" cy="18" r="16" ${disc}/>` +
-      `<path d="M18 9l8 4.5v9L18 27l-8-4.5v-9zM10 13.5l8 4.5 8-4.5M18 18v9" fill="none" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>` +
-      `</svg>`,
-  )}`;
-}
 
 /** Where to search: the ground at the view's centre, and how far round it. */
 function viewQuery(viewer) {
@@ -112,6 +102,7 @@ export function createArExperiencesLayer({
   let _failure = null;
   let _filters = { ...DEFAULT_AR_FILTERS };
   let _hiddenProviders = new Set();
+  let _icons = AR_ICON_STYLES[0];
   let _selectedId = null;
   let _selectedTarget = null;
   let _removeClick = null;
@@ -163,14 +154,15 @@ export function createArExperiencesLayer({
       const { id, provider, lat, lon } = record;
       const ground = floors.place(lat, lon);
       if (!ground) continue;
-      if (!images.has(provider.id))
-        images.set(provider.id, markerImage(provider));
+      const mark = _icons === 'content' ? arMark(record) : 'model';
+      const look = `${provider.id}:${mark}`;
+      if (!images.has(look)) images.set(look, arMarkerImage(provider, mark));
       items.push({
         id: `${PICK_PREFIX}${id}`,
         pos: { lon, lat, height: ground.height },
         height: ground.clamp,
         floor: ground.floor,
-        image: images.get(provider.id),
+        image: images.get(look),
         size: [MARKER_PX, MARKER_PX],
         disableDepthTest: Number.POSITIVE_INFINITY,
       });
@@ -579,9 +571,9 @@ export function createArExperiencesLayer({
       _panel = null;
     },
 
-    /** The shareable filters. Providers differ by server, so they are not. */
+    /** What a share link keeps. Providers differ by server, so they are not. */
     getParams() {
-      return { ..._filters };
+      return { ..._filters, icons: _icons };
     },
 
     setParams(params = {}) {
@@ -601,6 +593,7 @@ export function createArExperiencesLayer({
       for (const key of Object.keys(DEFAULT_AR_FILTERS))
         if (typeof params[key] === 'boolean')
           _filters = { ..._filters, [key]: params[key] };
+      if (AR_ICON_STYLES.includes(params.icons)) _icons = params.icons;
       draw();
       if (searchAgain) search();
       return true;
@@ -649,6 +642,27 @@ export function createArExperiencesLayer({
               ]
             : []),
         ],
+        segmented: {
+          id: 'ar-icons',
+          label: t('Icons'),
+          ariaLabel: t('What the AR markers show'),
+          options: [
+            {
+              id: 'ar-icons-content',
+              label: t('By content'),
+              title: t('A symbol for what each AR experience holds'),
+              active: _icons === 'content',
+              params: { icons: 'content' },
+            },
+            {
+              id: 'ar-icons-generic',
+              label: t('Generic'),
+              title: t('The same cube for every AR experience'),
+              active: _icons === 'generic',
+              params: { icons: 'generic' },
+            },
+          ],
+        },
         list: {
           ariaLabel: t('Nearest AR experiences'),
           items: nearest.map((record) => ({
@@ -723,7 +737,11 @@ export function createArExperiencesLayer({
         ...(record.description ? { description: record.description } : {}),
         ...(record.link ? { sourceLink: record.link } : {}),
         ...(arWarning(record) ? { warning: arWarning(record) } : {}),
-        details: arFacts(record, at),
+        ...Object.fromEntries(
+          arInside(record).map(({ field, value }) => [field, value]),
+        ),
+        arMark: arMark(record),
+        details: [...arFacts(record, at), ...arMoreFacts(record)],
       }));
     },
   };

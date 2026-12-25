@@ -503,6 +503,10 @@ const OPTION_GROUPS = Object.freeze({
     booleanOption('past', 'p', false),
     booleanOption('upcoming', 'u', true),
     booleanOption('near', 'n', false),
+    enumOption('icons', 'i', 'content', ['content', 'generic'], {
+      content: 'c',
+      generic: 'g',
+    }),
   ]),
   'wildlife-sightings': Object.freeze([
     booleanOption('confirmed', 'c', false),

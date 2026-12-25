@@ -182,7 +182,11 @@ const KINDS = Object.freeze({
     // Deaths lead, as on its map card.
     headline: ['casualties', 'depthM'],
   },
-  'ar-experiences': { kind: msg('AR experience'), icon: 'view_in_ar' },
+  'ar-experiences': {
+    kind: msg('AR experience'),
+    icon: 'view_in_ar',
+    headline: ['arContents', 'arSubject'],
+  },
   // A placemark of an S2 GhostMaps map; its map and category read as facts.
   's2-ghostmaps': { kind: msg('report'), icon: 'flag' },
   // A sampled cell of the GNSS Integrity layer: its low-accuracy score and
@@ -250,6 +254,8 @@ const HIDDEN_FACTS = new Set([
   'routeFrom',
   'routeTo',
   'routeScheduled',
+  // Which symbol the map and the card mark an AR experience with.
+  'arMark',
   // Shown as the card's warning instead.
   'emergency',
   'emergencyKind',
@@ -470,6 +476,8 @@ const FACT_LABELS = Object.freeze({
   lowAccuracyAircraft: msg('Reporting low accuracy'),
   h3Cell: msg('H3 cell'),
   sampleWindowMin: msg('Sample window'),
+  arContents: msg('Contents'),
+  arSubject: msg('Likely subject'),
 });
 
 /** OSM bookkeeping tags that say nothing about the place itself. */
@@ -2040,6 +2048,7 @@ export function describeEntity(
     // What picks the fleet model the globe draws it with, for any item
     // drawn as one (aircraft, vessels, transit and rail); null otherwise.
     modelSubject: modelSubject(layerId, kind.kind, record),
+    ...(layerId === 'ar-experiences' && { arMark: text(record?.arMark) }),
     // A simulated contact: the card says so where it is always seen.
     simulated: record?.trackSource === 'simulated',
     ...cardPhoto(dataManager, layerId, record),

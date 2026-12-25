@@ -252,6 +252,33 @@ async function run(name, viewport) {
     await showRow();
     await shot('1-filters');
 
+    const looks = () =>
+      page.evaluate((id) => {
+        const { dataManager } = window.__godsEyeView;
+        const layer = dataManager.layers.get(id).module;
+        return {
+          icons: layer.getParams().icons,
+          marks: new Set(layer.getAnalystRecords().map((r) => r.arMark)).size,
+        };
+      }, LAYER_ID);
+    const icons = (style) => `${ROW} [data-chip-id="ar-icons-${style}"]`;
+    const byContent = await looks();
+    check(
+      label('places are marked by what they hold'),
+      byContent.icons === 'content' && byContent.marks >= 4,
+      byContent,
+    );
+    await press(icons('generic'));
+    await sleep(300);
+    check(
+      label('the Icons switch turns every marker generic'),
+      (await looks()).icons === 'generic',
+      await looks(),
+    );
+    await showRow();
+    await shot('1b-generic-icons');
+    await press(icons('content'));
+
     const past = `${ROW} [data-chip-id="past"]`;
     await press(past);
     await sleep(300);
@@ -273,6 +300,11 @@ async function run(name, viewport) {
     );
     const card = await cardText().catch(() => '');
     check(label('the card says it is not live'), /not live/.test(card), card);
+    check(
+      label('the card says what it seems to be about'),
+      /Likely subject/i.test(card),
+      card,
+    );
     await shot('3-details');
 
     await showRow();

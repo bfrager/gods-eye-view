@@ -152,6 +152,7 @@ test('draws a marker per place that passes the filters, and credits who was aske
     past: false,
     upcoming: false,
     near: false,
+    icons: 'content',
   });
 });
 
@@ -198,6 +199,73 @@ test('the row offers a chip per provider, the filters and the nearest places', a
   layer.setParams(clear.params);
   await settle();
   assert.equal(state.queries.length, 2, 'a provider turned on is asked');
+});
+
+test('markers show what each place holds, or one cube for all', async () => {
+  const { layer, markers, state } = await shown({
+    answers: [
+      answer([
+        place('fish', { subject: 'sealife', contents: { kind: 'model' } }),
+        place('film', { contents: { kind: 'video' } }),
+        place('odd', { subject: 'constructor', contents: { kind: 'new' } }),
+        place('plain'),
+      ]),
+    ],
+  });
+  const looks = () => new Set(markers().map(({ image }) => image)).size;
+  assert.equal(looks(), 3, 'an unknown one draws as the cube');
+  const pick = (id) =>
+    layer.getRowControls().segmented.options.find((option) => option.id === id);
+  assert.equal(pick('ar-icons-content').active, true);
+  layer.setParams(pick('ar-icons-generic').params);
+  assert.equal(looks(), 1);
+  assert.equal(pick('ar-icons-generic').active, true);
+  assert.equal(layer.getParams().icons, 'generic');
+  layer.setParams({ icons: 'anything' });
+  assert.equal(layer.getParams().icons, 'generic');
+  assert.equal(state.queries.length, 1, 'icons need no new search');
+});
+
+test('both cards say what is inside, and own up to a guess', async () => {
+  const { layer, state, pickMarker } = await shown({
+    answers: [
+      answer([
+        place('flux', {
+          subject: 'plants',
+          contents: { kind: 'model', count: 12, more: true, animated: true },
+          keywords: ['forest', 'climate'],
+          visibleM: 300,
+        }),
+        place('page', { contentType: 'X-NEW' }),
+      ]),
+    ],
+  });
+  pickMarker('one:flux');
+  const { details } = state.cards.at(-1)[0];
+  assert.ok(details.includes('Contents: 12+ 3D objects\u00a0· Animated'));
+  assert.ok(details.includes('Likely subject: Plants and trees'));
+  const manager = {
+    isEnabled: () => true,
+    layers: new Map([['ar-experiences', { enabled: true, module: layer }]]),
+    getAll: () => [{ id: 'ar-experiences', name: 'AR Experiences' }],
+  };
+  const card = (id) =>
+    describeEntity(manager, { layerId: 'ar-experiences', id });
+  const flux = card('one:flux');
+  const facts = Object.fromEntries(
+    flux.facts.map(({ label, value }) => [label, value]),
+  );
+  assert.deepEqual(flux.headline, ['arContents', 'arSubject']);
+  assert.equal(facts.Contents, '12+ 3D objects\u00a0· Animated');
+  assert.equal(facts['Likely subject'], 'Plants and trees');
+  assert.equal(facts.Keywords, 'forest, climate');
+  assert.match(facts['Visible within'], /300/);
+  assert.equal(flux.arMark, 'plants');
+  assert.ok(!flux.facts.some(({ field }) => field === 'arMark'));
+  // A type not known here is shown as the provider wrote it.
+  const page = card('one:page');
+  assert.ok(page.facts.some(({ value }) => value === 'X-NEW'));
+  assert.equal(page.arMark, 'model');
 });
 
 test('a click selects a place; its card opens the link, and empty map clears it', async () => {

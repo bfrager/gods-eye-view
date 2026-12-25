@@ -2,6 +2,7 @@ import { getHexagonEdgeLengthAvg, latLngToCell } from 'h3-js';
 import { haversineKm } from '../common/geo.js';
 import { discardBody, readResponseJsonCapped } from '../common/http.js';
 import { providerUserAgent } from '../common/userAgent.js';
+import { contentFormat, contentKind, likelySubject } from './contents.js';
 import { buildArSample } from './sample.js';
 
 const TIMEOUT_MS = 8_000;
@@ -12,6 +13,15 @@ const DEFAULT_PAUSE_SEC = 30;
 const MAX_PAUSE_SEC = 15 * 60;
 /** ARpoise's "No POIs found": a valid, empty answer (php/dir/poiserver). */
 const ARPOISE_NO_PLACES = 21;
+/** How many of ARpoise's places are looked into, nearest first. */
+const ARPOISE_LOOKED_INTO = 6;
+const ARPOISE_MAX_REDIRECTS = 2;
+/** Looking inside never holds the places themselves back longer than this. */
+const ARPOISE_CONTENTS_MS = 4_000;
+const CONTENTS_KEPT_MS = 60 * 60_000;
+const CONTENTS_RETRY_MS = 5 * 60_000;
+const MAX_CONTENTS_KEPT = 300;
+const MAX_KEYWORDS = 6;
 const UUID = /^[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$/i;
 
 function cleanText(value, max) {
@@ -63,8 +73,11 @@ export function retryAfterSec(value, nowMs) {
 const invalidAnswer = () => new Error('invalid_answer');
 
 /** One JSON GET; a 429 throws with `retryInSec`. */
-async function getJson(url, { fetchImpl, now, headers = {} }) {
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+async function getJson(
+  url,
+  { fetchImpl, now, headers = {}, timeoutMs = TIMEOUT_MS },
+) {
+  const signal = AbortSignal.timeout(timeoutMs);
   const response = await fetchImpl(url, {
     signal,
     redirect: 'error',
@@ -152,9 +165,94 @@ async function readMeshmap(provider, query, context) {
         lat: pin.latitude ?? at.lat,
         lon: pin.longitude ?? at.lon,
         contentType: pin.contentType,
+        contents: {
+          kind: contentKind(pin.contentType),
+          format: contentFormat([pin.contentType]),
+        },
         link: webUrl(pin.contentUrl),
       };
     });
+}
+
+/** An address ARpoise names, only where it is on ARpoise's own server. */
+function arpoiseUrl(provider, value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const url = webUrl(`https://${value.trim().replace(/^https?:\/\//i, '')}`);
+  return url && new URL(url).host === new URL(provider._baseUrl).host
+    ? url.split('?')[0]
+    : null;
+}
+
+/** The objects of one ARpoise layer, following its redirects as its app does. */
+async function readArpoiseLayer(provider, spot, context) {
+  const until = context.now() + ARPOISE_CONTENTS_MS;
+  let url = arpoiseUrl(provider, spot.object?.baseURL);
+  let layerName = cleanText(spot.title, 160);
+  for (let hop = 0; url && layerName; hop++) {
+    const payload = await getJson(
+      withQuery(url, {
+        // The place's own position: a searcher's is not sent here.
+        lat: number(spot.lat) / 1e6,
+        lon: number(spot.lon) / 1e6,
+        layerName,
+        userId: 'public',
+        radius: provider.maxRadiusM,
+        accuracy: 100,
+      }),
+      { ...context, timeoutMs: Math.max(1, until - context.now()) },
+    );
+    if (Array.isArray(payload?.hotspots) && payload.hotspots.length)
+      return payload.hotspots;
+    layerName = cleanText(payload?.redirectionLayer, 160);
+    if (!layerName || hop >= ARPOISE_MAX_REDIRECTS) return [];
+    url = arpoiseUrl(provider, payload.redirectionUrl) ?? url;
+  }
+  return [];
+}
+
+const moves = ({ animations }) =>
+  Object.values(animations ?? {}).some(
+    (list) => Array.isArray(list) && list.length,
+  );
+
+/** What an ARpoise layer's objects come to, or null for none. */
+export function summarizeArpoiseLayer(hotspots) {
+  // Its artists place invisible helpers that only run a timeline.
+  const objects = hotspots.filter(
+    (spot) => spot && !/invisible|dummy/i.test(spot.object?.full ?? ''),
+  );
+  if (!objects.length) return null;
+  const flat = objects.filter(({ dimension }) => number(dimension) === 2);
+  return {
+    kind: flat.length === objects.length ? 'image' : 'model',
+    count: objects.length,
+    // An object can bring a layer of its own, which is not opened.
+    more: objects.some(({ object }) => Boolean(object?.poiLayerName)),
+    animated: objects.some(moves),
+    names: objects.map(({ title }) => title),
+  };
+}
+
+/** One layer's summary, kept for an hour; null when it can't be told. */
+async function arpoiseContents(provider, spot, context) {
+  const memo = context.memo ?? new Map();
+  const key = `arpoise:${cleanText(spot?.title, 160)}`;
+  const held = memo.get(key);
+  if (held && held.until > context.now()) return held.value;
+  let value = null;
+  let keepMs = CONTENTS_KEPT_MS;
+  try {
+    value = summarizeArpoiseLayer(
+      await readArpoiseLayer(provider, spot, context),
+    );
+  } catch (error) {
+    // The place is still listed, without its contents.
+    keepMs = (error.retryInSec ?? 0) * 1000 || CONTENTS_RETRY_MS;
+  }
+  memo.delete(key);
+  memo.set(key, { value, until: context.now() + keepMs });
+  if (memo.size > MAX_CONTENTS_KEPT) memo.delete(memo.keys().next().value);
+  return value;
 }
 
 async function readArpoise(provider, query, context) {
@@ -172,6 +270,18 @@ async function readArpoise(provider, query, context) {
   const code = number(payload?.errorCode);
   if (code === ARPOISE_NO_PLACES) return [];
   if (code !== 0 || !Array.isArray(payload.hotspots)) throw invalidAnswer();
+  const nearest = payload.hotspots
+    .filter((spot) => spot?.title)
+    .sort((a, b) => (number(a.distance) ?? 0) - (number(b.distance) ?? 0))
+    .slice(0, ARPOISE_LOOKED_INTO);
+  const inside = new Map(
+    await Promise.all(
+      nearest.map(async (spot) => [
+        spot,
+        await arpoiseContents(provider, spot, context),
+      ]),
+    ),
+  );
   return payload.hotspots.map((spot) => {
     const layer = cleanText(spot?.title, 160);
     const lat = number(spot?.lat);
@@ -188,6 +298,8 @@ async function readArpoise(provider, query, context) {
       // Coordinates come in millionths of a degree.
       lat: lat === null ? null : lat / 1e6,
       lon: lon === null ? null : lon / 1e6,
+      contents: inside.get(spot),
+      visibleM: spot?.visibilityRange,
       link: provider.website,
       appLink: layer
         ? `arpoisedeeplink://DeeplinkLayer?${encodeURIComponent(layer)}`
@@ -258,6 +370,17 @@ async function readOscpScrs(provider, query, context) {
         lat: at.lat,
         lon: at.lon,
         contentType: refs[0]?.contentType ?? content.type,
+        contents: {
+          kind: contentKind(
+            content.type,
+            refs.map((ref) => ref?.contentType),
+          ),
+          format: contentFormat(refs.map((ref) => ref?.contentType)),
+          animated:
+            Array.isArray(content.definitions) &&
+            content.definitions.some((entry) => entry?.type === 'animation'),
+        },
+        keywords: content.keywords,
         link:
           templateLink(provider, record?.id) ??
           webUrl(page?.url, `${provider._baseUrl}/`),
@@ -292,6 +415,10 @@ async function readOscpNearby(provider, query, context) {
         lat: at.lat,
         lon: at.lon,
         contentType: content?.contenttype,
+        contents: {
+          kind: contentKind(content?.metatype, [content?.contenttype]),
+          format: contentFormat([content?.contenttype]),
+        },
         link:
           templateLink(provider, id) ??
           (/^text\/html\b/i.test(content?.contenttype ?? '')
@@ -312,17 +439,49 @@ const READERS = {
   'oscp-nearby': readOscpNearby,
 };
 
+function normalizeContents(contents) {
+  if (!contents?.kind) return null;
+  const count = number(contents.count);
+  return {
+    kind: contents.kind,
+    format: contents.format ?? null,
+    count: count > 0 ? count : null,
+    more: contents.more === true,
+    animated: contents.animated === true,
+  };
+}
+
+function normalizeKeywords(keywords) {
+  const words = (Array.isArray(keywords) ? keywords : [])
+    .map((word) => cleanText(word, 40))
+    .filter(Boolean);
+  return [...new Set(words)].slice(0, MAX_KEYWORDS);
+}
+
 function normalize(row, provider, query) {
   const id = cleanText(row.id, 160);
   const lat = number(row.lat);
   const lon = number(row.lon);
   if (!id || lat === null || lon === null) return null;
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  const title = cleanText(row.title, 120);
+  const description = cleanText(row.description, 500);
+  const keywords = normalizeKeywords(row.keywords);
+  const visibleM = number(row.visibleM);
   return {
     id: `${provider.id}:${id}`,
     providerId: provider.id,
-    title: cleanText(row.title, 120),
-    description: cleanText(row.description, 500),
+    title,
+    description,
+    contents: normalizeContents(row.contents),
+    subject: likelySubject([
+      title,
+      keywords,
+      row.contents?.names ?? [],
+      description,
+    ]),
+    keywords,
+    visibleM: visibleM > 0 ? visibleM : null,
     creator: cleanText(row.creator, 120),
     contentType: cleanText(row.contentType, 80),
     lat,

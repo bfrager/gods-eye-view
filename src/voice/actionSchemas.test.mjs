@@ -107,9 +107,12 @@ test('the complete Realtime tool payload pins the manifest-generated layer relea
     // run_workflow adds one tool, then areaId and buffer_km.
     // find_imagery adds beforeDate: an earlier day beside the pick (A/B).
     // run_workflow's where names drawn ("my area").
-    // run_workflow adds satellite, for a workflow whose Setup takes one.
+    // run_workflow adds satellite, for a workflow whose Setup takes one,
+    // then params, for any other input a workflow takes.
     // analyst_query's drawn scope names "my area" and the selected one.
-    '6efd8708841be7aae5c30dcc7070d5b990f1c141d60ffa5a5551b2a5c95f9cf6',
+    // osm_query adds conditions, near, farFrom, sortBy, sortDir and center;
+    // osm-places gains the facts they read as analyst fields.
+    '7b80ac623973976b6d914ca194c41be50324771345f11d1e26f97d562b07b48e',
   );
 });
 
@@ -528,6 +531,22 @@ test('run_workflow accepts a satellite name', () => {
   assert.ok(
     validateArgs(schema, { workflow: 'satellite_pass', satellite: 9 }).length >
       0,
+  );
+});
+
+test('run_workflow accepts params by name, checked against the workflow when it runs', () => {
+  const schema = GEV_ACTION_SCHEMAS.find(
+    (tool) => tool.name === 'run_workflow',
+  ).parameters;
+  assert.deepEqual(
+    validateArgs(schema, {
+      workflow: 'directions',
+      params: { from: 'Reno', to: { lat: 38.94, lon: -119.98 } },
+    }),
+    [],
+  );
+  assert.ok(
+    validateArgs(schema, { workflow: 'directions', params: 'Reno' }).length > 0,
   );
 });
 
