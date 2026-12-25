@@ -26,21 +26,21 @@ All three are fixed, and each has a test.
 
 ## Automated checks
 
-Run on commit `bb61e74ff`, on top of the original project's `main` at `80e203496`. Node 24.23.0, macOS, no keys.
+Run on 24 December on `c1c3fd1a9` merged with the original project's `main` at `77cdafc85`; it merges without conflicts. Node 24.23.0, macOS, no keys.
 
 | Check | Result |
 | --- | --- |
 | Build, formatting, package boundaries, translations, layer token | Pass |
-| Full unit suite | 24,740 passed, 0 failed |
-| New AR browser gate, desktop and phone, with live ARpoise | 32 of 32 |
-| Flight-tracking harness (`test:track`) | **99 passed, 13 failed.** The original project, without the AR layer, fails the same 13 on this Mac. They cover aircraft ground heights and errors from a terrain service that was refusing requests |
+| Full unit suite | 24,855 passed, 0 failed |
+| New AR browser gate, desktop and phone, with live ARpoise and no setting for it | 32 of 32 |
+| Flight-tracking harness (`test:track`) | **99 passed, 13 failed.** The original project without the AR layer (`80e203496`, 23 December) fails the same 13 on this Mac. They cover aircraft ground heights and errors from a terrain service that was refusing requests |
 
 The project asks for `test:track` to be green. It isn't on this machine with or without the layer, so the pull request text says so instead of ticking it.
 
 ## Try it
 
 ```bash
-GEOVERSE_SAMPLE_DATA=1 ARPOISE_ENABLED=1 npm run dev
+GEOVERSE_SAMPLE_DATA=1 npm run dev
 ```
 
 Open http://localhost:4173, then Data Layers → Events → AR Experiences. Samples are in downtown San Francisco. For the real ARpoise place, search for "Kunsthalle München" and stay within 300 m.
@@ -49,8 +49,8 @@ Open http://localhost:4173, then Data Layers → Events → AR Experiences. Samp
 
 **The maintainer already declined this idea.** An earlier version, [bilawalsidhu/gods-eye-view#129](https://github.com/bilawalsidhu/gods-eye-view/pull/129), was closed on 24 September 2026: "An AR experience catalog is outside the project's scope." Asking whether that has changed, before opening a new one, is the safer first step.
 
-1. Decide on MeshMap: keep it as "unconfirmed", or remove it (recommended).
-2. Ask ARpoise's makers, Tamiko Thiel and Peter Graf, whether this use of their directory is fine.
+1. MeshMap stays, described as unconfirmed (decided 24 December).
+2. ARpoise is on by default, assuming its makers are fine with it (decided 24 December). Ask them, Tamiko Thiel and Peter Graf. The pull request text says "I'm asking its makers", so send that before opening it. If they say no, change its default back to off.
 3. Rebase if `main` has moved, and rerun `npm run layer-token:check -- --base-ref <original main>`. If another layer took `03`, this one takes the next.
 4. After opening it, rename `changelog.d/0000-ar-experiences.md` to the pull request's number, and change `#0000` inside it.
 5. Drag `ar-experiences.webm` into the description. The project requires a recording.

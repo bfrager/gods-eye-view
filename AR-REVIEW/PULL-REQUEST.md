@@ -12,17 +12,17 @@ It isn't tied to one AR platform. A server sets up the providers it wants, and e
 - **Geoverse** servers
 - **MeshMap** (see "Known limits")
 
-**This follows #129**, which was closed as outside the project's scope. What is different now: it is rebuilt on the current layer interface, uses the shared item card in place of its own panel, is off unless an operator sets up a provider, and has been seen working with a live public source. If an AR layer is still out of scope, please say so and I'll keep it in my fork.
+**This follows #129**, which was closed as outside the project's scope. What is different now: it is rebuilt on the current layer interface, uses the shared item card in place of its own panel, and works on a fresh install with a live public source that needs no key. If an AR layer is still out of scope, please say so and I'll keep it in my fork.
 
-**No provider is on by default**, so a fresh install shows the row and "No AR provider is set up on this server". ARpoise needs no key, but it publishes no terms for this use, so it stays off until its makers agree or an operator turns it on.
+**ARpoise is the only provider on by default**, so a fresh install can find real places with no key, though its listings are sparse. It is asked only while the layer is on, answers are cached for 60 seconds, and `ARPOISE_ENABLED=0` turns it off. ARpoise publishes no terms for its directory data, so I'm asking its makers about this use. The layer itself is off by default.
 
 **Why a layer and not Data Library entries:** the library points one manifest at one source. This merges several live searches that follow the camera, each with its own protocol, pause and link rules, into one filterable set.
 
 ## How I verified it
 
 - [x] `npm run build`
-- [x] `npm test`: 24,740 passed, 0 failed
-- [ ] `npm run test:track`: 99 passed, 13 failed. An untouched checkout of the same `main` commit fails the same 13 here (aircraft ground heights, plus console errors from terrain-service 502s), so this change adds none
+- [x] `npm test`: 24,855 passed, 0 failed
+- [ ] `npm run test:track`: 99 passed, 13 failed. An untouched checkout of `main` at `80e203496` fails the same 13 here (aircraft ground heights, plus console errors from terrain-service 502s), so this change adds none
 - [x] Feature gate: `node scripts/qa-ar-experiences.mjs --live` (new, 32 checks on desktop and phone, all pass)
 - [x] `format:check`, `check:boundaries`, `i18n`, `layer-token:check`
 
@@ -61,7 +61,7 @@ Category: **Events**. Most entries are temporary: exhibitions and installations 
 **Data source and licence**
 
 - Source (provider and endpoint): `www.arpoise.com/php/dir/web/porpoise.php`; each operator's Open AR Cloud, Geoverse or MeshMap address
-- Licence or terms (link): ARpoise publishes none for its directory data ([software: GPL-3.0](https://github.com/ARPOISE/ARpoise)); the others are set by each operator; [MeshMap terms](https://www.meshmap.com/terms)
+- Licence or terms (link): ARpoise publishes none for its directory data, and I'm asking its makers ([software: GPL-3.0](https://github.com/ARPOISE/ARpoise)); the others are set by each operator; [MeshMap terms](https://www.meshmap.com/terms)
 - Attribution shown in the app: "AR experiences: {provider}", added when a provider is first asked
 - Needs a key? Optional: none for ARpoise; Open AR Cloud and MeshMap depend on the operator
 - Fetched at runtime, or bundled in the repo: runtime; nothing bundled but eight made-up sample places
@@ -72,7 +72,7 @@ Category: **Events**. Most entries are temporary: exhibitions and installations 
 
 ## Known limits
 
-- MeshMap's connector follows an unconfirmed contract. I'm happy to drop it if you'd rather ship only what has been seen working.
+- MeshMap's connector is unconfirmed: it publishes no API reference, so it has only been tested against a stand-in. It does nothing until an operator adds an address.
 - ARpoise lists a place only while the map centre is inside that place's own range (300 m for the Munich one), whatever radius is sent. The row says so.
 - Markers stand on the ground. The heights providers give don't share a datum, so they aren't used.
 - Voice doesn't toggle the layer (prompt budget, as for Shipwrecks).
